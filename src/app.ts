@@ -47,6 +47,7 @@ import { resolveModules, type AnyModule, type ModuleInfo, type ModuleModels } fr
 import { isPermissions, type Permissions } from "./permissions.ts";
 import { compressResponse, resolveCompression, type CompressionConfig } from "./compression.ts";
 import { applySecureHeaders, resolveSecureHeaders, type SecureHeadersConfig } from "./secure-headers.ts";
+import { agentJob, checkAgentStore, collectAgents, createAgents, type AgentSource, type AppAgents } from "./agents.ts";
 
 export interface AuthConfig {
   /** Return the signed-in user for this request, or null. */
@@ -142,6 +143,11 @@ export interface AppConfig<Models extends readonly AnyModel[], Modules extends r
   jobs?: JobSource[];
   /** Where queued jobs are kept: { store: "memory" } (default) or { store: "database" } (Postgres or MySQL table inferlo_jobs, shared by every instance). */
   jobQueue?: JobQueueConfig;
+  /**
+   * Durable agents: agent(name, { model, system, tools, input }) values, arrays or modules (import * as agents from
+   * "./agents.ts"). Start runs with ctx.agents.start(agent, input); they run where jobs run, with their steps stored.
+   */
+  agents?: AgentSource[];
   /**
    * Events between services: { transport: "redis" } sends published events through Redis Streams (needs redis and
    * name), so every service with an on(event, job) subscription gets them. Default: events stay in this app.
@@ -296,6 +302,8 @@ export interface App<Models extends readonly AnyModel[]> {
   readonly jobs: AppJobs;
   /** Events: app.events.publish(orderPaid, payload) queues the jobs subscribed with on(event, job) in createApp({ jobs }). */
   readonly events: AppEvents;
+  /** Durable agents: app.agents.start(agent, input) queues a run, app.agents.get(id) returns its status, steps, usage and output. */
+  readonly agents: AppAgents;
   /** The app cache, the same as ctx.cache: await app.cache.getOrSet(key, { ttlMs, tags }, compute), app.cache.invalidate(tag). */
   readonly cache: Cache;
   /** Files, the same as ctx.storage: await app.storage.put(key, file), app.storage.get(key), app.storage.delete(key). */
@@ -618,8 +626,15 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
   const socketHub = createSocketHub(
     socketSubscriber ? redisSocketRelay(redis!, socketSubscriber, `${redisPrefix(config.name)}sockets`, (message, error) => logger.error(`WebSocket broadcasts: ${message}`, error ?? "")) : undefined,
   );
+  const jobStore = jobStoreFor(config.jobQueue, adapter, () => {
+    if (!redis) throw redisMissing("jobQueue");
+    return redisJobStore(redis, redisPrefix(config.name));
+  });
+  const agentList = collectAgents(config.agents);
+  checkAgentStore(agentList, jobStore, jobQueueName(config.jobQueue));
+  const agentJobs = new Map(agentList.map((a) => [a.name, agentJob(a, jobStore)]));
   const jobs = createJobs(
-    collectJobs(jobSources),
+    [...collectJobs(jobSources), ...agentJobs.values()],
     {
       db: db as never,
       ai,
@@ -628,10 +643,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
       mail,
       sockets: socketHub,
       audit: (run) => createAudit(models, redactor, () => db as never, { userId: null, tenantId: run.tenantId, source: `job ${run.name}` }),
-      store: jobStoreFor(config.jobQueue, adapter, () => {
-        if (!redis) throw redisMissing("jobQueue");
-        return redisJobStore(redis, redisPrefix(config.name));
-      }),
+      store: jobStore,
       queue: jobQueueName(config.jobQueue),
       logger,
       onError: config.onError ? reportError : undefined,
@@ -643,6 +655,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
     collectSubscriptions(jobSources),
   );
   const events = jobs.events;
+  const agents = createAgents(agentList, agentJobs, jobs, jobStore);
   const maxBody = config.maxBodySize ?? 1024 * 1024;
   const secureHeaders = resolveSecureHeaders(config.secureHeaders);
   const compression = resolveCompression(config.compression);
@@ -1249,6 +1262,9 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
             get events() {
               return tenantQueues().events;
             },
+            get agents() {
+              return agents.forJobs(tenantQueues().jobs);
+            },
             cache,
             storage,
             mail,
@@ -1457,6 +1473,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
     ai,
     jobs,
     events,
+    agents: { list: agents.list, start: agents.start, get: agents.get },
     cache,
     storage,
     mail,

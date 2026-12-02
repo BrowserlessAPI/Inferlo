@@ -202,7 +202,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Route tools outside a route handler.** Routes passed to `ai.generate({ tools })` only work through `ctx.ai` in a route handler, so every tool call runs as the signed-in user with the route's auth and validation. Outside a route handler (with `createAI`), make function tools with `tool(name, { description, input }).handle(fn)` instead.
 
 ### IL5010
-**Step limit reached (502).** The model was still calling tools after `maxSteps` model calls (default 5). Raise `maxSteps`, give the model fewer and more specific tools, or say in the prompt when to stop. `details` (server log) lists the tools called in each step.
+**Step limit reached (502).** The model was still calling tools after `maxSteps` model calls (default 5). Raise `maxSteps`, give the model fewer and more specific tools, or say in the prompt when to stop. `details` (server log) lists the tools called in each step. For an agent run (`agent()`, default 10 steps), the run fails at once with this code, without retries; raise the agent's `maxSteps` or say in its system message when to stop.
 
 ### IL5011
 **Tool is not a route of this app.** A route passed to `ai.generate({ tools })` is not registered in `createApp({ routes })`. Register it, or pass a route that is.
@@ -305,6 +305,15 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL5044
 **Invalid guardrails.** `guardrails` in `createAI` or `createApp({ ai })` maps aliases (or `"*"` for every call) to `{ maxInputChars, maxTokens, blockedTerms, redact }`: whole numbers of at least 1, a list of words or phrases (1 to 200 characters each), and kinds of personal data from `"email"`, `"phone"`, `"card"`, `"iban"` and `"ip"`. A key that is not an alias is refused, so a typo cannot switch a guardrail off. Also raised for a call whose `maxTokens` is above the guardrail's. See [Guardrails](ai.md#guardrails).
+
+### IL5045
+**Invalid agent.** `agent(name, { input, model, system, tools, maxSteps, retries, summary })` needs a name of lowercase letters, digits and dashes starting with a letter, and an `input` schema such as `t.object({ question: t.string() })`. `tools` are function tools made with `tool(name, { description, input }).handle(fn)` with unique names (routes cannot be agent tools: a background run has no signed-in user), `maxSteps` is a whole number from 1 to 100 and `retries` from 0 to 25. The message says which option is wrong. See [Durable agents](ai.md#durable-agents).
+
+### IL5046
+**Unknown agent.** `agents.start(agent, input)` got an agent that is not in `createApp({ agents })`, or two registered agents have the same name. Add the agent (or its module) to `createApp({ agents: [...] })` and give each agent a unique name. See [Durable agents](ai.md#durable-agents).
+
+### IL5047
+**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
 
 ## App configuration (6xxx)
 

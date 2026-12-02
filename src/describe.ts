@@ -88,6 +88,8 @@ export interface AppDescription {
   }[];
   ai: { configured: boolean; aliases: Record<string, string[]> };
   jobs: { name: string; module?: string; summary?: string; retries: number; input: JSONSchema }[];
+  /** Durable agents from createApp({ agents }): model, tool names, step limit and input schema. */
+  agents: { name: string; summary?: string; model?: string; tools: string[]; maxSteps: number; retries: number; input: JSONSchema }[];
   /** Schedules from cron(schedule, job), in UTC. */
   crons: { schedule: string; job: string }[];
   /** Events with subscriptions in this app, from on(event, job): the payload schema and the jobs each one queues. */
@@ -204,6 +206,7 @@ export function describeApp(app: App<any>, options: { auth: boolean; openapi: st
       jobs: app.events.subscriptions.filter((s) => s.event === e).map((s) => s.job.name),
     })),
     ...(app.events.transport ? { eventTransport: app.events.transport } : {}),
+    agents: app.agents.list.map((a) => ({ name: a.name, ...(a.options.summary ? { summary: a.options.summary } : {}), ...(a.options.model ? { model: a.options.model } : {}), tools: (a.options.tools ?? []).map((tool) => tool.name), maxSteps: a.options.maxSteps ?? 10, retries: a.options.retries ?? 3, input: a.options.input.toJSONSchema() })),
     jobs: app.jobs.list.map((j) => ({ name: j.name, ...(info.jobModule.has(j.name) ? { module: info.jobModule.get(j.name) } : {}), ...(j.options.summary ? { summary: j.options.summary } : {}), retries: j.options.retries ?? 3, input: j.options.input.toJSONSchema() })),
   };
 }

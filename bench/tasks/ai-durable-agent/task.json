@@ -1,0 +1,4 @@
+{
+  "title": "Durable agent run as a background job",
+  "prompt": "Create src/lib/support-agent.ts. Export `getOrder`, an Inferlo AI function tool named \"getOrder\" that takes { orderId: string } and returns { orderId, status: \"shipped\" }. Export `support`, an Inferlo durable agent named \"support\" that uses the \"smart\" model alias, has the system message \"You answer order questions.\", can call getOrder, makes at most 4 model calls, and takes the input { question: string, orderId: string }. Runs must keep their steps so they resume after a restart instead of starting over. Also export `async function ask(app, question: string, orderId: string)` that starts a run of the agent for that input and returns the run's id."
+}

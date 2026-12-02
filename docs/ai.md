@@ -298,6 +298,59 @@ mockProvider({
 });
 ```
 
+## Durable agents
+
+An agent is a model that calls tools in a loop until it has an answer. `ai.generate({ tools })` does that inside one request; `agent()` does it as a background job whose every step is stored as it happens, so a run that stops (a deploy, a crash, a provider outage) continues from its last stored step without calling the model or a finished tool again. Use it for work that takes longer than a request or must not be lost.
+
+```ts
+// src/agents.ts
+import { agent, t } from "@browserlessapi/inferlo";
+import { getOrder, refundOrder } from "./tools.ts"; // tool(name, { description, input }).handle(fn)
+
+export const support = agent("support", {
+  model: "smart",
+  system: "You answer order questions. Look the order up before you answer.",
+  tools: [getOrder, refundOrder],
+  maxSteps: 10,
+  input: t.object({ question: t.string().max(4000), orderId: t.uuid() }),
+});
+```
+
+```ts
+// src/app.ts
+import * as agents from "./agents.ts";
+
+export const app = createApp({ models, routes, ai, agents: [agents], jobQueue: { store: "database" } });
+
+// a route handler: start a run and answer at once
+export const ask = route.post("/support", { body: t.object({ question: t.string(), orderId: t.uuid() }) }).handle(async ({ body, agents, user, status }) => {
+  const run = await agents.start(support, body, { for: user.id });
+  status(202);
+  return { id: run.id };
+});
+
+// another route, or a job: read the run
+const run = await app.agents.get(id); // { status, steps, usage, output, error, ... } or null
+```
+
+- **Definition.** `agent(name, { input, model, system, tools, maxSteps, retries, summary })` is a plain value, registered with `createApp({ agents })` (agents, arrays or modules). The name is lowercase letters, digits and dashes. `input` is checked when a run starts and given to the model as the first user message: JSON, or the string itself for `t.string()`. Invalid definitions raise IL5045; two agents with one name, or starting one that is not registered, IL5046.
+- **Tools** are function tools made with `tool(name, { description, input }).handle(fn)` (see [Tools](#tools-let-the-model-call-your-functions)). Routes cannot be agent tools: a background run has no signed-in user for them to run as. Failed tool results (`httpError`, unknown tools, invalid arguments) go back to the model, as with `ai.generate`.
+- **Starting runs.** `ctx.agents.start(agent, input, { for, runAt, tenantId })` in a route handler (or `app.agents.start` anywhere) queues the run and returns it with status `"pending"`. `for` is who the usage is recorded for, and budgets apply to every model call of the run. A run started in a request with a tenant keeps that tenant, like `ctx.jobs.enqueue`.
+- **Where runs happen.** A run is a job: it runs wherever jobs run (`inferlo worker`, `app.jobs.start()`, `app.jobs.runDue()` in tests). Agent jobs are not in `app.jobs.list`; `app.agents.list` and `inferlo describe` (`agents`) list the agents.
+- **Stored steps.** After every model call and every tool result, the run's steps are stored with its job. When an attempt fails (a provider error, a tool that throws something other than `httpError`), the run is retried with the job backoff (`retries`, default 3) and continues where it stopped: the model is not asked again for a step it already answered, and a tool whose result was stored does not run again. A tool that was running when the process stopped has no stored result, so it runs again: make tools that change things safe to repeat (an idempotency key, a check that the work is already done).
+- **Reading a run.** `app.agents.get(id)` returns `{ id, agent, status, input, for, steps, usage, output, error, attempts, tenantId, createdAt, updatedAt }`, or null for an unknown id. `status` is `"pending"` (queued, or waiting for a retry, with `error`), `"running"`, `"done"` (with `output`, the final answer) or `"failed"` (with `error`). Each step has the model's `text`, its finished `toolCalls` (`name`, `input`, `status`, `output`, `isError`) and its `usage`; `usage` has the totals and the cost.
+- **Step limit.** `maxSteps` (default 10, at most 100) is the most model calls of a run. A run whose model is still calling tools at the limit fails at once with IL5010, without retries.
+- **Stores.** Steps are kept by the job store: the default memory store (development and tests) and `jobQueue: { store: "database" }` on Postgres (column `state` of `inferlo_jobs`, added to existing tables on first use). Other job stores raise IL5047 when the app has agents.
+
+In tests, run agents with `app.jobs.runDue()` and a `mockProvider` that answers from the conversation:
+
+```ts
+const app = createApp({ ai: { providers: { mock: mockProvider({ respond: (r) => (r.messages.some((m) => m.role === "tool") ? "Refunded." : { toolCalls: [{ name: "refundOrder", input: { orderId } }] }) }) }, models: { smart: "mock:m" } }, agents: [support] });
+const { id } = await app.agents.start(support, { question: "Refund it", orderId });
+await app.jobs.runDue();
+assert.equal((await app.agents.get(id))!.output, "Refunded.");
+```
+
 ## Streaming
 
 ```ts

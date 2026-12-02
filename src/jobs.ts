@@ -145,6 +145,10 @@ export interface JobStore {
   touch?(id: string): Promise<void>;
   /** The store's name for app.jobs.queue, for stores passed as createApp({ jobQueue: { store } }). Default "custom". */
   readonly queue?: JobQueueName;
+  /** The stored state of a job (JSON), or null. Agents keep their steps here; stores without it cannot run agents. */
+  getState?(id: string): Promise<unknown>;
+  /** Replace the stored state of a job (JSON). */
+  setState?(id: string, state: unknown): Promise<void>;
 }
 
 export interface RunResult {
@@ -189,6 +193,18 @@ export async function stopWorkers(jobs: AppJobs): Promise<void> {
 }
 
 const MAX_RETRIES = 25;
+
+/** Jobs that run agents are named "agent.<name>": job() names cannot contain a dot, so they never clash. Internal. */
+export const AGENT_JOB_PREFIX = "agent.";
+
+/** Errors that fail a job at once, without its remaining retries (a retry could not succeed). */
+const finalErrors = new WeakSet<object>();
+
+/** Mark an error so the job that throws it fails without retrying. Internal: used by agents. */
+export function failWithoutRetry<E extends object>(error: E): E {
+  finalErrors.add(error);
+  return error;
+}
 const BASE_DELAY_MS = 10_000;
 const MAX_DELAY_MS = 3_600_000;
 
@@ -287,6 +303,7 @@ function collect(sources: readonly JobSource[] | undefined): { jobs: JobDef[]; c
 /** Jobs kept in this process. They are lost when it stops, so use it for development and tests. */
 export function memoryJobStore(): JobStore {
   const records = new Map<string, JobRecord>();
+  const states = new Map<string, string>();
   const copy = (r: JobRecord): JobRecord => ({ ...r, runAt: new Date(r.runAt), createdAt: new Date(r.createdAt), updatedAt: new Date(r.updatedAt) });
   return {
     async add(record) {
@@ -307,6 +324,13 @@ export function memoryJobStore(): JobStore {
     async get(id) {
       const r = records.get(id);
       return r ? copy(r) : null;
+    },
+    async getState(id) {
+      const state = states.get(id);
+      return state === undefined ? null : (JSON.parse(state) as unknown);
+    },
+    async setState(id, state) {
+      if (records.has(id)) states.set(id, JSON.stringify(state ?? null));
     },
   };
 }
@@ -362,10 +386,10 @@ export function databaseJobStore(adapter: Adapter, options: { staleAfterMs?: num
           "id" uuid PRIMARY KEY, "name" text NOT NULL, "input" jsonb NOT NULL, "status" text NOT NULL,
           "attempts" integer NOT NULL, "max_attempts" integer NOT NULL, "run_at" timestamptz NOT NULL,
           "last_error" text, "created_at" timestamptz NOT NULL, "updated_at" timestamptz NOT NULL,
-          "traceparent" text, "tracestate" text, "tenant_id" text)`,
+          "traceparent" text, "tracestate" text, "tenant_id" text, "state" jsonb)`,
       );
-      // Tables created by earlier versions get the trace (Inferlo 0.6) and tenant (0.7) columns.
-      await sql('ALTER TABLE "inferlo_jobs" ADD COLUMN IF NOT EXISTS "traceparent" text, ADD COLUMN IF NOT EXISTS "tracestate" text, ADD COLUMN IF NOT EXISTS "tenant_id" text');
+      // Tables created by earlier versions get the trace (Inferlo 0.6), tenant (0.7) and agent state (0.11) columns.
+      await sql('ALTER TABLE "inferlo_jobs" ADD COLUMN IF NOT EXISTS "traceparent" text, ADD COLUMN IF NOT EXISTS "tracestate" text, ADD COLUMN IF NOT EXISTS "tenant_id" text, ADD COLUMN IF NOT EXISTS "state" jsonb');
       await sql('CREATE INDEX IF NOT EXISTS "inferlo_jobs_due_idx" ON "inferlo_jobs" ("status", "run_at")');
     } catch {
       // Two instances creating the table at the same moment: the other one won.
@@ -427,6 +451,19 @@ export function databaseJobStore(adapter: Adapter, options: { staleAfterMs?: num
     async touch(id) {
       await table();
       await sql(`UPDATE "inferlo_jobs" SET "updated_at" = now() WHERE "id" = $1 AND "status" = 'running'`, [id]);
+    },
+    async getState(id) {
+      await table();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+      const rows = await sql(`SELECT "state" FROM "inferlo_jobs" WHERE "id" = $1`, [id]);
+      const state = rows[0]?.state;
+      if (state === undefined || state === null) return null;
+      return typeof state === "string" ? (JSON.parse(state) as unknown) : state;
+    },
+    async setState(id, state) {
+      await table();
+      // Also reports the job alive: a run that keeps storing steps is not stuck.
+      await sql(`UPDATE "inferlo_jobs" SET "state" = $2::text::jsonb, "updated_at" = now() WHERE "id" = $1`, [id, JSON.stringify(state ?? null)]);
     },
   };
 }
@@ -683,7 +720,8 @@ export function createJobs(list: readonly JobDef[], runtime: JobRuntime, crons: 
   });
 
   const jobs: InternalJobs = {
-    list,
+    // Jobs that run agents are listed as app.agents.list.
+    list: list.filter((j) => !j.name.startsWith(AGENT_JOB_PREFIX)),
     crons,
     events,
     queueCrons,
@@ -784,7 +822,7 @@ export function createJobs(list: readonly JobDef[], runtime: JobRuntime, crons: 
         const traceId = record.trace?.traceparent?.split("-")[1];
         runtime.onError(error, { source: "job", job: record.name, jobId: record.id, attempt: record.attempts, maxAttempts: record.maxAttempts, final: record.attempts >= record.maxAttempts, ...(record.tenantId ? { tenantId: record.tenantId } : {}), ...(traceId ? { traceId } : {}) });
       };
-      if (record.attempts < record.maxAttempts) {
+      if (record.attempts < record.maxAttempts && !(typeof error === "object" && error !== null && finalErrors.has(error))) {
         await runtime.store.update(record.id, { status: "pending", lastError: message, runAt: new Date(now.getTime() + retryDelayMs(record.attempts)) });
         runtime.logger.error(`job "${record.name}" failed (attempt ${record.attempts} of ${record.maxAttempts}), will retry`, { id: record.id, error: message });
         report();

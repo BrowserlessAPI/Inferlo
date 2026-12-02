@@ -13,6 +13,7 @@ import type { AI, StreamResult, Usage } from "./ai/index.ts";
 import type { Db } from "./db/table.ts";
 import type { Events } from "./events.ts";
 import type { Jobs } from "./jobs.ts";
+import type { Agents } from "./agents.ts";
 import type { AnyModel } from "./model.ts";
 import type { Audit } from "./audit.ts";
 import type { Cache, RouteCache } from "./cache.ts";
@@ -137,6 +138,8 @@ export interface Context<Body, Query, Params, User> {
   jobs: Jobs;
   /** Publish events: await events.publish(orderPaid, { orderId }) queues the jobs subscribed with on(event, job). */
   events: Events;
+  /** Start durable agent runs: const run = await agents.start(researcher, { question }); app.agents.get(run.id) reads it. */
+  agents: Agents;
   /** The app cache: await cache.getOrSet(key, { ttlMs: 60_000, tags: ["tickets"] }, compute), cache.invalidate("tickets"). */
   cache: Cache;
   /** Files (createApp({ storage })): await storage.put(`avatars/${user.id}.png`, body.avatar), storage.get(key), storage.delete(key). */
