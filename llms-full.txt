@@ -1979,7 +1979,7 @@ export const status = route.get("/support/:id", { params: t.object({ id: t.uuid(
 - **Tenants.** In a request with a tenant, `ctx.agents` sees only that tenant's runs: `get` returns null for others, `resume` raises IL5049 and `waiting` leaves them out. `app.agents` sees every run.
 - **Reading a run.** `ctx.agents.get(id)` (or `app.agents.get(id)`) returns `{ id, agent, status, input, for, steps, usage, output, error, attempts, tenantId, createdAt, updatedAt }`, or null for an unknown id. `status` is `"pending"` (queued, or waiting for a retry, with `error`), `"running"`, `"done"` (with `output`, the final answer) or `"failed"` (with `error`). Each step has the model's `text`, its finished `toolCalls` (`name`, `input`, `status`, `output`, `isError`) and its `usage`; `usage` has the totals and the cost.
 - **Step limit.** `maxSteps` (default 10, at most 100) is the most model calls of a run. A run whose model is still calling tools at the limit fails at once with IL5010, without retries.
-- **Stores.** Steps are kept by the job store: the default memory store (development and tests) and `jobQueue: { store: "database" }` on Postgres (column `state` of `inferlo_jobs`, added to existing tables on first use). Other job stores raise IL5047 when the app has agents.
+- **Stores.** Steps are kept by the job store: the default memory store (development and tests), `jobQueue: { store: "database" }` on Postgres (column `state` of `inferlo_jobs`, added to existing tables on first use) and `jobQueue: { store: "redis" }` (field `state` of the run's hash; waiting runs never expire, finished runs expire like other finished jobs). Other job stores raise IL5047 when the app has agents.
 
 ### Human approval
 
@@ -3034,7 +3034,7 @@ export const app = createApp({
 
 `createApp({ redis, jobQueue: { store: "redis" } })` keeps background jobs (see [Background jobs](jobs.md)) in Redis, shared by every instance and by `inferlo worker`:
 
-- Each job is a hash (`inferlo:<app name>:jobs:job:<id>`). Pending jobs are in one sorted set per job name (`jobs:due:<name>`), scored by `runAt`, and running jobs in `jobs:running`, scored by the last report from their worker.
+- Each job is a hash (`inferlo:<app name>:jobs:job:<id>`). Pending jobs are in one sorted set per job name (`jobs:due:<name>`), scored by `runAt`, and running jobs in `jobs:running`, scored by the last report from their worker. Durable agent runs keep their steps in the `state` field of their hash, and runs waiting for approval are in `jobs:waiting` and never expire (see [Durable agents](ai.md#durable-agents)).
 - Claiming, finishing, retrying and reporting are each one atomic Lua script, so a due job is claimed by exactly one instance however many run `app.jobs.start()` or `inferlo worker`. An instance only claims the jobs it has registered.
 - A running job whose worker has not reported for 5 minutes (it crashed or lost Redis) is claimed again with `lastError` saying the worker stopped, or marked `"failed"` without attempts left. The time comes from the Redis server (`TIME`), so instances with different clocks agree.
 - Pending and running jobs never expire. Finished jobs are kept for 7 days for `app.jobs.get(id)`, then Redis removes them.
@@ -7545,7 +7545,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Unknown agent.** `agents.start(agent, input)` got an agent that is not in `createApp({ agents })`, or two registered agents have the same name. Add the agent (or its module) to `createApp({ agents: [...] })` and give each agent a unique name. See [Durable agents](ai.md#durable-agents).
 
 ### IL5047
-**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
+**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, `{ store: "redis" }` with `createApp({ redis })`, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
 
 ### IL5048
 **Invalid agent decision (400).** `app.agents.resume(id, decision)` takes `{ approve: true }` to run the tool call a run waits for, or `{ approve: false, note }` to refuse it, with a note of at most 2000 characters. `app.agents.waiting({ limit })` takes a whole number from 1 to 1000. See [Human approval](ai.md#human-approval).

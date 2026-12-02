@@ -150,8 +150,8 @@ export interface JobStore {
   getState?(id: string): Promise<unknown>;
   /** Replace the stored state of a job (JSON). */
   setState?(id: string, state: unknown): Promise<void>;
-  /** Up to limit jobs with this status named in names, oldest first (app.agents.waiting()). */
-  find?(query: { status: JobStatus; names: readonly string[]; limit: number; tenantId?: string }): Promise<JobRecord[]>;
+  /** Up to limit jobs with status "waiting" named in names (of tenantId, when given), longest waiting first (app.agents.waiting()). */
+  waiting?(query: { names: readonly string[]; limit: number; tenantId?: string }): Promise<JobRecord[]>;
 }
 
 export interface RunResult {
@@ -338,9 +338,9 @@ export function memoryJobStore(): JobStore {
     async setState(id, state) {
       if (records.has(id)) states.set(id, JSON.stringify(state ?? null));
     },
-    async find({ status, names, limit, tenantId }) {
+    async waiting({ names, limit, tenantId }) {
       return [...records.values()]
-        .filter((r) => r.status === status && names.includes(r.name) && (tenantId === undefined || r.tenantId === tenantId))
+        .filter((r) => r.status === "waiting" && names.includes(r.name) && (tenantId === undefined || r.tenantId === tenantId))
         .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.createdAt.getTime() - b.createdAt.getTime())
         .slice(0, limit)
         .map(copy);
@@ -478,10 +478,10 @@ export function databaseJobStore(adapter: Adapter, options: { staleAfterMs?: num
       // Also reports the job alive: a run that keeps storing steps is not stuck.
       await sql(`UPDATE "inferlo_jobs" SET "state" = $2::text::jsonb, "updated_at" = now() WHERE "id" = $1`, [id, JSON.stringify(state ?? null)]);
     },
-    async find({ status, names, limit, tenantId }) {
+    async waiting({ names, limit, tenantId }) {
       await table();
       if (!names.length) return [];
-      const params: unknown[] = [status, names, Math.max(0, Math.floor(limit))];
+      const params: unknown[] = ["waiting", names, Math.max(0, Math.floor(limit))];
       const tenant = tenantId === undefined ? "" : ` AND "tenant_id" = $${params.push(tenantId)}`;
       const rows = await sql(`SELECT ${JOB_COLUMNS} FROM "inferlo_jobs" WHERE "status" = $1 AND "name" = ANY($2)${tenant} ORDER BY "updated_at", "created_at" LIMIT $3`, params);
       return rows.map(fromRow);

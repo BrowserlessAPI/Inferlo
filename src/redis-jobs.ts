@@ -5,6 +5,9 @@
  *   jobs:job:<id>     a hash with the job record
  *   jobs:due:<name>   a sorted set of the pending jobs of one job name, scored by runAt (ms)
  *   jobs:running      a sorted set of running jobs, scored by the last report from their worker (Redis clock, ms)
+ *   jobs:waiting      a sorted set of agent runs waiting for approval, scored by when they started waiting (Redis clock, ms)
+ *
+ * Agent runs keep their steps in the "state" field of their hash. Waiting runs never expire.
  *
  * Every change is one Lua script, so a job is claimed by one worker only. Times that decide whether a running
  * job is stuck come from the Redis server clock (TIME), so instances with different clocks agree.
@@ -81,14 +84,21 @@ for i = 1, math.min(limit, #candidates) do
 end
 return out`;
 
-// KEYS[1] job hash, KEYS[2] running set. ARGV[1] id, ARGV[2] due key prefix, ARGV[3] finished ttl ms, ARGV[4..] field pairs.
+// KEYS[1] job hash, KEYS[2] running set, KEYS[3] waiting set. ARGV[1] id, ARGV[2] due key prefix, ARGV[3] finished ttl ms,
+// ARGV[4..] field pairs.
 const UPDATE = `${CLOCK}
 if redis.call("EXISTS", KEYS[1]) == 0 then return 0 end
 if #ARGV >= 4 then redis.call("HSET", KEYS[1], unpack(ARGV, 4)) end
 redis.call("HSET", KEYS[1], "updated_at", clock)
 local h = redis.call("HMGET", KEYS[1], "status", "run_at", "name")
 local due = ARGV[2] .. h[3]
-if h[1] == "pending" then
+redis.call("ZREM", KEYS[3], ARGV[1])
+if h[1] == "waiting" then
+  redis.call("ZREM", KEYS[2], ARGV[1])
+  redis.call("ZREM", due, ARGV[1])
+  redis.call("PERSIST", KEYS[1])
+  redis.call("ZADD", KEYS[3], clock, ARGV[1])
+elseif h[1] == "pending" then
   redis.call("ZREM", KEYS[2], ARGV[1])
   redis.call("ZADD", due, h[2], ARGV[1])
   redis.call("PERSIST", KEYS[1])
@@ -100,6 +110,14 @@ else
   redis.call("ZREM", due, ARGV[1])
   redis.call("PEXPIRE", KEYS[1], ARGV[3])
 end
+return 1`;
+
+// KEYS[1] job hash, KEYS[2] running set. ARGV[1] id, ARGV[2] state (JSON). Stores an agent run's steps; for a running
+// job it also reports the worker alive.
+const SET_STATE = `${CLOCK}
+if redis.call("EXISTS", KEYS[1]) == 0 then return 0 end
+redis.call("HSET", KEYS[1], "state", ARGV[2], "updated_at", clock)
+if redis.call("HGET", KEYS[1], "status") == "running" then redis.call("ZADD", KEYS[2], "XX", clock, ARGV[1]) end
 return 1`;
 
 // KEYS[1] job hash, KEYS[2] running set. ARGV[1] id.
@@ -154,6 +172,7 @@ export function redisJobStore(client: RedisClient, prefix: string, options: { st
   const jobPrefix = `${prefix}jobs:job:`;
   const duePrefix = `${prefix}jobs:due:`;
   const running = `${prefix}jobs:running`;
+  const waiting = `${prefix}jobs:waiting`;
   return {
     async add(r) {
       const pairs = [
@@ -183,7 +202,7 @@ export function redisJobStore(client: RedisClient, prefix: string, options: { st
       if (patch.status !== undefined) pairs.push("status", patch.status);
       if (patch.runAt !== undefined) pairs.push("run_at", String(patch.runAt.getTime()));
       if (patch.lastError !== undefined) pairs.push("last_error", patch.lastError);
-      await client.sendCommand(["EVAL", UPDATE, "2", jobPrefix + id, running, id, duePrefix, String(finishedTtlMs), ...pairs]);
+      await client.sendCommand(["EVAL", UPDATE, "3", jobPrefix + id, running, waiting, id, duePrefix, String(finishedTtlMs), ...pairs]);
     },
     async get(id) {
       const h = fields(await client.sendCommand(["HGETALL", jobPrefix + id]));
@@ -191,6 +210,30 @@ export function redisJobStore(client: RedisClient, prefix: string, options: { st
     },
     async touch(id) {
       await client.sendCommand(["EVAL", TOUCH, "2", jobPrefix + id, running, id]);
+    },
+    async getState(id) {
+      const state = await client.sendCommand(["HGET", jobPrefix + id, "state"]);
+      return state === null || state === undefined ? null : (JSON.parse(String(state)) as unknown);
+    },
+    async setState(id, state) {
+      await client.sendCommand(["EVAL", SET_STATE, "2", jobPrefix + id, running, id, JSON.stringify(state ?? null)]);
+    },
+    async waiting({ names, limit, tenantId }) {
+      const out: JobRecord[] = [];
+      if (!names.length || limit < 1) return out;
+      // Longest waiting first; read in pages until limit runs of these agents (and tenant) are found.
+      for (let start = 0; out.length < limit; start += 100) {
+        const ids = ((await client.sendCommand(["ZRANGE", waiting, String(start), String(start + 99)])) as unknown[]).map(String);
+        for (const id of ids) {
+          const h = fields(await client.sendCommand(["HGETALL", jobPrefix + id]));
+          if (h.name === undefined || h.status !== "waiting" || !names.includes(h.name)) continue;
+          if (tenantId !== undefined && h.tenant_id !== tenantId) continue;
+          out.push(fromHash(id, h));
+          if (out.length >= limit) break;
+        }
+        if (ids.length < 100) break;
+      }
+      return out;
     },
   };
 }

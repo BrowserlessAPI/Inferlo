@@ -257,14 +257,14 @@ interface StoredStep {
   usage: AgentUsage;
 }
 
-/** A store that keeps agent steps: the memory and Postgres job stores. */
-type StateStore = JobStore & Required<Pick<JobStore, "getState" | "setState" | "find">>;
+/** A store that keeps agent steps: the memory, Postgres and Redis job stores. */
+type StateStore = JobStore & Required<Pick<JobStore, "getState" | "setState" | "waiting">>;
 
 /** Raise IL5047 when agents are registered but the job store cannot keep their steps. */
 export function checkAgentStore(agents: readonly AgentDef[], store: JobStore, queue: string): asserts store is StateStore {
-  if (!agents.length || (typeof store.getState === "function" && typeof store.setState === "function" && typeof store.find === "function")) return;
+  if (!agents.length || (typeof store.getState === "function" && typeof store.setState === "function" && typeof store.waiting === "function")) return;
   throw new InferloError("IL5047", `Agents need a job store that keeps their steps, but the "${queue}" job store does not.`, {
-    fix: 'Use createApp({ jobQueue: { store: "database" } }) on Postgres, or the default memory store in development and tests.',
+    fix: 'Use createApp({ jobQueue: { store: "database" } }) on Postgres, { store: "redis" } with createApp({ redis }), or the default memory store in development and tests.',
   });
 }
 
@@ -443,7 +443,7 @@ export function createAgents(list: readonly AgentDef[], jobDefs: ReadonlyMap<str
       }
       const names = list.map((a) => AGENT_JOB_PREFIX + a.name);
       if (!names.length) return [];
-      const records = await states.find({ status: "waiting", names, limit, ...(tenantId === null ? {} : { tenantId }) });
+      const records = await states.waiting({ names, limit, ...(tenantId === null ? {} : { tenantId }) });
       return Promise.all(records.map(async (record) => runOf(record, ((await states.getState(record.id)) as AgentState | null) ?? null)));
     },
   });

@@ -1,0 +1,4 @@
+{
+  "title": "Durable agent runs shared through Redis",
+  "prompt": "Create src/lib/support-app.ts. Export `summarize`, an Inferlo durable agent named \"summarize\" on the \"fast\" model alias with the input { text: string } and no tools. Also export `function createSupportApp(redis: RedisClient)` (RedisClient is the type Inferlo exports for a connected Redis client) that returns an Inferlo app named \"support\" with this agent registered, whose agent runs and their stored steps are kept in that Redis, so every instance of the app shares them and runs survive restarts. Use Inferlo's built-in Redis support; do not write your own store."
+}

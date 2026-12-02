@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
+import { createClient } from "redis";
 import { agent, createApp, httpError, InferloError, isAgent, mockProvider, route, t, tool, type AgentInput, type JobStore } from "../src/index.ts";
 import { postgres } from "../src/db/postgres.ts";
 import { memoryJobStore } from "../src/jobs.ts";
 import { readJson } from "../src/testing.ts";
+import type { RedisClient } from "../src/redis.ts";
 
 const PG_URL = process.env.INFERLO_TEST_DATABASE_URL;
+const REDIS_URL = process.env.INFERLO_TEST_REDIS_URL;
 const quiet = { info: () => {}, error: () => {} };
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -96,6 +99,7 @@ describe("agent(): definitions", () => {
   test("a job store that cannot keep steps raises IL5047 when agents are registered", () => {
     const base = memoryJobStore();
     const store: JobStore = { add: base.add, claim: base.claim, update: base.update, get: base.get, queue: "custom" };
+    assert.throws(() => createApp({ agents: [support], jobQueue: { store: { ...store, getState: base.getState, setState: base.setState } } }), (e: unknown) => e instanceof InferloError && e.code === "IL5047");
     assert.throws(() => createApp({ agents: [support], jobQueue: { store } }), (e: unknown) => e instanceof InferloError && e.code === "IL5047" && /"custom"/.test(e.message));
     assert.doesNotThrow(() => createApp({ jobQueue: { store } }));
   });
@@ -405,5 +409,57 @@ describe("agent runs on Postgres", { skip: !PG_URL && "set INFERLO_TEST_DATABASE
     assert.equal(done.output, 'Result: {"orderId":"PG2","status":"shipped"} | {"refunded":"PG2"}');
     assert.equal(refunds, 1);
     await after.close();
+  });
+});
+
+describe("agent runs on Redis", { skip: !REDIS_URL && "set INFERLO_TEST_REDIS_URL" }, () => {
+  const connected = REDIS_URL ? createClient({ url: REDIS_URL }).connect() : undefined;
+  const redis: RedisClient = { sendCommand: async (args) => (await connected!).sendCommand(args) };
+  after(async () => {
+    if (connected) await (await connected).close();
+  });
+  // Each app name has its own keys, so every run of this file starts from an empty queue.
+  const name = `agents-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+  test("steps are stored in the job's hash, so a run resumes on another instance after a restart", async () => {
+    ran.lookup = ran.save = 0;
+    saveFailures = 1;
+    const make = (provider: ReturnType<typeof mockProvider>) =>
+      createApp({ name, redis, ai: { providers: { mock: provider }, models: { smart: "mock:big" } }, agents: [support], jobQueue: { store: "redis" }, logger: quiet });
+    const before = make(scripted());
+    assert.equal(before.jobs.queue, "redis");
+    const { id } = await before.agents.start(support, { question: "Where?", orderId: "RD1" });
+    assert.deepEqual(await before.jobs.runDue(), { done: 0, retried: 1, failed: 0 });
+    assert.equal((await before.agents.get(id))!.steps.length, 2);
+    const second = scripted();
+    const after = make(second);
+    assert.deepEqual(await after.jobs.runDue({ now: new Date(Date.now() + 60_000) }), { done: 1, retried: 0, failed: 0 });
+    assert.equal(second.calls.length, 1);
+    assert.deepEqual(ran, { lookup: 1, save: 2 });
+    const run = (await after.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.equal(run.output, 'Done: {"orderId":"RD1","status":"shipped"} | {"saved":"asked about order"}');
+  });
+
+  test("waiting runs are kept without expiry, listed per tenant and resumed on another instance", async () => {
+    refunds = 0;
+    const make = () => createApp({ name, redis, ai: { providers: { mock: refundModel() }, models: { smart: "mock:m" } }, agents: [refunder], jobQueue: { store: "redis" }, logger: quiet });
+    const before = make();
+    const first = await before.agents.start(refunder, { orderId: "RD2" }, { tenantId: "org-a" });
+    const second = await before.agents.start(refunder, { orderId: "RD3" }, { tenantId: "org-b" });
+    await before.jobs.runDue();
+    assert.equal(Number(await redis.sendCommand(["PTTL", `inferlo:${name}:jobs:job:${first.id}`])), -1);
+    const after = make();
+    assert.deepEqual((await after.agents.waiting()).map((r) => r.id), [first.id, second.id]);
+    assert.deepEqual((await after.agents.waiting({ limit: 1 })).map((r) => r.id), [first.id]);
+    await after.agents.resume(first.id, { approve: true });
+    await after.agents.resume(second.id, { approve: false });
+    assert.deepEqual(await after.agents.waiting(), []);
+    await after.jobs.runDue();
+    assert.equal((await after.agents.get(first.id))!.output, 'Result: {"orderId":"RD2","status":"shipped"} | {"refunded":"RD2"}');
+    assert.match((await after.agents.get(second.id))!.output!, /not_approved/);
+    assert.equal(refunds, 1);
+    // Finished runs expire like other finished jobs.
+    assert.ok(Number(await redis.sendCommand(["PTTL", `inferlo:${name}:jobs:job:${first.id}`])) > 0);
   });
 });

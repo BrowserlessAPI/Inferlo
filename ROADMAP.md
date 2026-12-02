@@ -45,7 +45,8 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Durable agents part 1a: `agent(name, { model, system, tools, maxSteps, input })` as a plain value registered like jobs, started with `ctx.agents.start(agent, input)`; it runs as a job whose model steps and tool results are stored after each step (memory and database job stores), so a run that stops in a restart resumes from its last stored step without calling the model or a tool again; `app.agents.get(id)` returns status, steps, usage and output; new IL codes for invalid definitions and unknown runs
 - [x] Durable agents part 1b: human approval: tools listed in `agent(name, { approval: [tool] })` stop the run as `"waiting"` with the pending call stored, and `app.agents.resume(id, { approve, note })` continues it (the tool runs, or the model gets the refusal); waiting runs survive restarts, `app.agents.waiting()` lists them and `describe()` lists each agent's approval tools (done as an agent option rather than `tool({ approval: true })`, so `ai.generate` and the framework integrations that run function tools cannot skip the approval)
 - [ ] Durable agents part 1b-2: `pause(reason)` called inside an agent's tool stops the run as `"waiting"` until `app.agents.resume(id, { approve, note })`, with the tool told about the decision on its next run
-- [ ] Durable agents part 1c: Redis, BullMQ and MySQL job stores (part 1a keeps steps in the memory and Postgres stores), an `agent.finished` event, docs page, `templates/app` example and benchmark tasks
+- [x] Durable agents part 1c-1: the Redis job store keeps agent steps and waiting runs (tested on Redis 6.2, 7.2 and latest in CI)
+- [ ] Durable agents part 1c-2: BullMQ and MySQL job stores keep agent steps, an `agent.finished` event, docs page, `templates/app` example and benchmark tasks
 
 ### Enterprise readiness (top priority, alongside integrations)
 
