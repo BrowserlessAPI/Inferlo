@@ -65,9 +65,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every supported major version: 14 is the oldest still supported upstream
-        # (end of life 2026-11-12, then 15 becomes the oldest), latest = newest release.
-        postgres: ["14", "15", "16", "17", "18", "latest"]
+        # Every supported major version: 15 is the oldest still supported upstream
+        # (end of life 2027-11-11; 14 ended 2026-11-12), latest = newest release.
+        postgres: ["15", "16", "17", "18", "latest"]
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -144,7 +144,7 @@ jobs:
           # 0.5.0 is the first pgvector release with HNSW indexes, which t.vector(n).index() creates.
           # pgvector has no long-term support releases; latest = its newest release tag.
           - pgvector: "v0.5.0"
-            postgres: "14"
+            postgres: "15"
           - pgvector: "latest"
             postgres: "latest"
     env:
@@ -1047,7 +1047,7 @@ jobs:
         # latest = newest release. Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - drizzle: "0.44.0"
-            postgres: "14"
+            postgres: "15"
           - drizzle: "latest"
             postgres: "latest"
     services:
@@ -1088,7 +1088,7 @@ jobs:
         # Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - prisma: "6"
-            postgres: "14"
+            postgres: "15"
           - prisma: "latest"
             postgres: "latest"
     services:
@@ -1135,7 +1135,7 @@ jobs:
         # newest 0.3.x is tested), latest = newest release. Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - typeorm: "0.3"
-            postgres: "14"
+            postgres: "15"
           - typeorm: "latest"
             postgres: "latest"
     services:
@@ -1177,7 +1177,7 @@ jobs:
         # release. Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - kysely: "0.28.0"
-            postgres: "14"
+            postgres: "15"
           - kysely: "latest"
             postgres: "latest"
     services:
@@ -1218,7 +1218,7 @@ jobs:
         # release. Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - sequelize: "6.36.0"
-            postgres: "14"
+            postgres: "15"
           - sequelize: "latest"
             postgres: "latest"
     services:
@@ -1259,7 +1259,7 @@ jobs:
         # release. Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - knex: "3.1.0"
-            postgres: "14"
+            postgres: "15"
           - knex: "latest"
             postgres: "latest"
     services:
@@ -1300,7 +1300,7 @@ jobs:
         # PostgreSQL.
         include:
           - postgresjs: "3"
-            postgres: "14"
+            postgres: "15"
           - postgresjs: "latest"
             postgres: "latest"
     services:
@@ -1341,7 +1341,7 @@ jobs:
         # latest = newest release. Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - mikroorm: "6"
-            postgres: "14"
+            postgres: "15"
           - mikroorm: "latest"
             postgres: "latest"
     services:
@@ -1382,7 +1382,7 @@ jobs:
         # Each runs on the oldest supported and the newest PostgreSQL.
         include:
           - betterauth: "1.6.0"
-            postgres: "14"
+            postgres: "15"
           - betterauth: "latest"
             postgres: "latest"
     services:
