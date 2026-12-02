@@ -100,7 +100,7 @@ export type { RouteIdempotency } from "./idempotency.ts";
 export { mail, memoryMail } from "./mail.ts";
 export type { Mail, Mailer, MailMessage, MailOptions, MailTemplate, MailTransport, MailAttachment, MemoryMailTransport, OutgoingMail, SentMailInfo, SmtpOptions } from "./mail.ts";
 export { memoryStorage } from "./storage.ts";
-export type { Storage, StorageStore, StoredFile, StoragePutOptions, StorageUrlOptions } from "./storage.ts";
+export type { Storage, StorageData, StorageStore, StoredFile, StoredStream, StoragePutOptions, StorageUrlOptions } from "./storage.ts";
 export { diskStorage } from "./disk-storage.ts";
 export type { DiskStorageOptions } from "./disk-storage.ts";
 export { s3Storage } from "./s3-storage.ts";

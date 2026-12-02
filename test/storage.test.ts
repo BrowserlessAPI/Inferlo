@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { createApp, diskStorage, InferloError, job, memoryStorage, route, t, type StorageStore } from "../src/index.ts";
 import { createStorage } from "../src/storage.ts";
-import { storageContract } from "./storage-contract.ts";
+import { storageContract, streamOf } from "./storage-contract.ts";
 
 const quiet = { info() {}, error() {} };
 const isCode = (code: string) => (e: unknown) => e instanceof InferloError && e.code === code;
@@ -140,7 +140,7 @@ describe("createApp({ storage })", () => {
   });
 
   test("an invalid storage option fails at startup with IL6038", () => {
-    for (const storage of [null, {}, { name: "x" }, "disk", { name: "", put() {}, get() {}, delete() {} }]) {
+    for (const storage of [null, {}, { name: "x" }, "disk", { name: "", put() {}, get() {}, delete() {} }, { name: "x", put() {}, get() {}, delete() {}, putStream: true }, { name: "x", put() {}, get() {}, delete() {}, getStream: "no" }]) {
       assert.throws(() => createApp({ storage: storage as never, logger: quiet }), isCode("IL6038"));
     }
   });
@@ -164,5 +164,59 @@ describe("createApp({ storage })", () => {
     await assert.rejects(app.storage.put("../b.json", "{}"), isCode("IL6039"));
     assert.deepEqual(calls, ["put a/b.json 2 application/json"]);
     assert.equal(app.describe().storage, "custom");
+  });
+
+  test("a custom store with putStream and getStream gets the checked stream and serves stream()", async () => {
+    const kept = new Map<string, Uint8Array>();
+    const store: StorageStore = {
+      name: "streaming",
+      async put() {
+        throw new Error("put() is not used for streams when putStream exists");
+      },
+      async get() {
+        return null;
+      },
+      async delete() {
+        return false;
+      },
+      async putStream(key, body, size, type) {
+        assert.equal(type, "text/csv");
+        kept.set(key, new Uint8Array(await new Response(body).arrayBuffer()));
+        assert.equal(kept.get(key)!.byteLength, size);
+      },
+      async getStream(key) {
+        const bytes = kept.get(key);
+        return bytes ? { body: streamOf([bytes]), size: bytes.byteLength, type: "" } : null;
+      },
+    };
+    const storage = createStorage(store);
+    assert.deepEqual(await storage.put("r.csv", streamOf([new TextEncoder().encode("a,b\n")]), { size: 4, type: "text/csv" }), { key: "r.csv", size: 4, type: "text/csv" });
+    const read = (await storage.stream("r.csv"))!;
+    assert.deepEqual([read.size, read.type], [4, "application/octet-stream"]);
+    assert.equal(await new Response(read.body).text(), "a,b\n");
+    assert.equal(await storage.stream("none.csv"), null);
+  });
+
+  test("diskStorage leaves no temporary file behind when a stream fails, and streams a route's download", async () => {
+    const dir = await tempDir();
+    const store = diskStorage({ dir });
+    const storage = createStorage(store);
+    await assert.rejects(storage.put("a/b.bin", streamOf([new Uint8Array(5)]), { size: 6 }), isCode("IL6039"));
+    assert.deepEqual(await readdir(join(dir, ".inferlo-tmp")), []);
+    assert.equal(await storage.get("a/b.bin"), null);
+    const big = new Uint8Array(300_000).map((_, i) => i % 251);
+    await storage.put("a/big.bin", streamOf([big.subarray(0, 100_000), big.subarray(100_000)]), { size: big.byteLength });
+    const download = route.get("/files/big", { auth: "public" }).handle(async ({ storage }) => {
+      const file = (await storage.stream("a/big.bin"))!;
+      return new Response(file.body, { headers: { "content-type": file.type, "content-length": String(file.size) } });
+    });
+    const upload = route.put("/files/up", { auth: "public" }).handle(({ req, storage }) => storage.put("a/up.bin", req.body!, { size: Number(req.headers.get("content-length")) }));
+    const app = createApp({ routes: [download, upload], storage: store, logger: quiet });
+    const up = await app.request("/files/up", { method: "PUT", body: streamOf([big.subarray(0, 7), big.subarray(7, 20)]), headers: { "content-length": "20" } });
+    assert.deepEqual(await up.json(), { key: "a/up.bin", size: 20, type: "application/octet-stream" });
+    assert.deepEqual(new Uint8Array(await (await storage.get("a/up.bin"))!.arrayBuffer()), big.subarray(0, 20));
+    const res = await app.request("/files/big");
+    assert.equal(res.status, 200);
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), big);
   });
 });

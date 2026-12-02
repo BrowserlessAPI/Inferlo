@@ -5,6 +5,8 @@
  *
  *   const saved = await storage.put(`avatars/${user.id}.png`, body.avatar); // a File from t.file(), a Blob, bytes or text
  *   const file = await storage.get(`avatars/${user.id}.png`);               // a web File, or null
+ *   await storage.put("exports/all.zip", res.body!, { size, type: "application/zip" }); // a stream with its size
+ *   const read = await storage.stream("exports/all.zip");                   // { key, size, type, body }, or null
  *   await storage.delete(`avatars/${user.id}.png`);                         // true when it existed
  *
  *   const link = await storage.url(`reports/${id}.pdf`, { expiresIn: 300 });  // signed download URL (s3Storage only)
@@ -39,11 +41,33 @@ export interface StorageStore {
    * Stores without it (memory, disk) make storage.url() throw IL6050.
    */
   url?(key: string, expiresIn: number): Promise<string>;
+  /**
+   * Optional: store a stream of exactly `size` bytes without holding it in memory. Inferlo checks the size as the
+   * stream is read and errors the stream when it ends early or runs over; the store must then keep what was there
+   * before. Stores without it get the stream read into memory and passed to put().
+   */
+  putStream?(key: string, body: ReadableStream<Uint8Array>, size: number, type: string): Promise<void>;
+  /**
+   * Optional: the file under the key as a stream, with its size and media type, or null. Stores without it get
+   * get()'s bytes as a stream.
+   */
+  getStream?(key: string): Promise<{ body: ReadableStream<Uint8Array>; size: number; type: string } | null>;
+}
+
+/** What storage.stream() reads: the file's bytes as a stream, read once. */
+export interface StoredStream extends StoredFile {
+  /** The file's bytes. Read it once, or cancel it; return it from a route as new Response(file.body, ...). */
+  body: ReadableStream<Uint8Array>;
 }
 
 export interface StoragePutOptions {
   /** Media type to store. Default: the File's or Blob's type, or "application/octet-stream". */
   type?: string;
+  /**
+   * The exact size in bytes of a ReadableStream passed to put() (required for streams, ignored otherwise), for example
+   * Number(res.headers.get("content-length")). A stream that ends early or runs over is IL6039 and stores nothing.
+   */
+  size?: number;
 }
 
 export interface Storage {
@@ -53,9 +77,14 @@ export interface Storage {
    * Store a file under a key such as "avatars/42.png" (segments of letters, digits, ".", "_" and "-", separated by "/"),
    * replacing what was there. Keys are the same for every user and tenant: put the tenant or user id in the key.
    */
-  put(key: string, data: Blob | Uint8Array | ArrayBuffer | string, options?: StoragePutOptions): Promise<StoredFile>;
+  put(key: string, data: StorageData, options?: StoragePutOptions): Promise<StoredFile>;
   /** The file stored under the key as a web File (name: the key's last segment), or null when there is none. */
   get(key: string): Promise<File | null>;
+  /**
+   * The file stored under the key as a stream with its size and media type, or null: for files too large to hold in
+   * memory. diskStorage and s3Storage read it as it is sent; other stores read the file first.
+   */
+  stream(key: string): Promise<StoredStream | null>;
   /** Remove the file. Resolves to true when it existed. */
   delete(key: string): Promise<boolean>;
   /**
@@ -70,6 +99,9 @@ export interface StorageUrlOptions {
   /** Seconds the URL stays valid: 1 to 604800 (seven days, the S3 limit). Required, so links never live by accident. */
   expiresIn: number;
 }
+
+/** What storage.put() stores: a File or Blob, bytes, text, or a ReadableStream of bytes with { size }. */
+export type StorageData = Blob | Uint8Array | ArrayBuffer | string | ReadableStream<Uint8Array>;
 
 const MAX_URL_EXPIRY_SECONDS = 604_800;
 
@@ -104,12 +136,78 @@ function checkType(type: string): string {
   return lower;
 }
 
+function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
+  return typeof ReadableStream !== "undefined" && value instanceof ReadableStream;
+}
+
+/**
+ * The stream checked against its declared size: it errors with IL6039 when the source ends early, runs over or sends
+ * something other than bytes, so a store never keeps a cut-off file. onChunk is called for every chunk passed on.
+ */
+export function sizedStream(source: ReadableStream<Uint8Array>, key: string, size: number, onChunk?: () => void): { body: ReadableStream<Uint8Array>; failure(): InferloError | undefined } {
+  const reader = source.getReader();
+  let seen = 0;
+  let failure: InferloError | undefined;
+  const fail = (controller: ReadableStreamDefaultController<Uint8Array>, error: InferloError) => {
+    failure = error;
+    controller.error(error);
+    reader.cancel(error).catch(() => {});
+  };
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) {
+          if (seen === size) controller.close();
+          else fail(controller, new InferloError("IL6039", `The stream for storage key "${key}" ended after ${seen} of ${size} bytes; nothing was stored.`, { fix: "Pass the stream's exact length as { size }, and make sure the source sends all of it (for a fetch response, its content-length)." }));
+          return;
+        }
+        if (!(value instanceof Uint8Array)) return fail(controller, new InferloError("IL6039", `The stream for storage key "${key}" sent something other than bytes; nothing was stored.`, { fix: "Pass a ReadableStream of Uint8Array chunks, such as a fetch response body or a File's stream()." }));
+        seen += value.byteLength;
+        if (seen > size) return fail(controller, new InferloError("IL6039", `The stream for storage key "${key}" sent more than the ${size} bytes given as its size; nothing was stored.`, { fix: "Pass the stream's exact length as { size }." }));
+        onChunk?.();
+        controller.enqueue(value);
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { body, failure: () => failure };
+}
+
+/** Reads a stream into one array (for stores without putStream). */
+export async function readStream(stream: ReadableStream<Uint8Array>, size: number): Promise<Uint8Array> {
+  const out = new Uint8Array(size);
+  let at = 0;
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return out;
+    out.set(value, at);
+    at += value.byteLength;
+  }
+}
+
+/** Bytes as a stream (for stores without getStream). */
+export function bytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  let sent = false;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (!sent && bytes.byteLength > 0) controller.enqueue(bytes);
+      sent = true;
+      controller.close();
+    },
+  });
+}
+
 async function toBytes(data: Blob | Uint8Array | ArrayBuffer | string): Promise<Uint8Array> {
   if (typeof data === "string") return new TextEncoder().encode(data);
   if (data instanceof Uint8Array) return data;
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (typeof Blob !== "undefined" && data instanceof Blob) return new Uint8Array(await data.arrayBuffer());
-  throw new InferloError("IL6039", "storage.put() takes a File, Blob, Uint8Array, ArrayBuffer or string.", {
+  throw new InferloError("IL6039", "storage.put() takes a File, Blob, Uint8Array, ArrayBuffer, string or ReadableStream.", {
     fix: "Pass the File from a t.file() field directly: await storage.put(key, body.avatar).",
   });
 }
@@ -122,7 +220,7 @@ function blobType(data: unknown): string {
 export function checkStorageStore(value: unknown): StorageStore | undefined {
   if (value === undefined) return undefined;
   const store = value as Partial<StorageStore> | null;
-  if (!store || typeof store !== "object" || typeof store.name !== "string" || !store.name || typeof store.put !== "function" || typeof store.get !== "function" || typeof store.delete !== "function" || (store.url !== undefined && typeof store.url !== "function")) {
+  if (!store || typeof store !== "object" || typeof store.name !== "string" || !store.name || typeof store.put !== "function" || typeof store.get !== "function" || typeof store.delete !== "function" || (store.url !== undefined && typeof store.url !== "function") || (store.putStream !== undefined && typeof store.putStream !== "function") || (store.getStream !== undefined && typeof store.getStream !== "function")) {
     throw new InferloError("IL6038", "Invalid storage option in createApp.", {
       fix: 'Pass a store: createApp({ storage: diskStorage({ dir: "./uploads" }) }), memoryStorage() in tests, or an object with name, put(key, bytes, type), get(key) and delete(key).',
     });
@@ -144,6 +242,22 @@ export function createStorage(store: StorageStore | undefined): Storage {
       const s = need();
       checkStorageKey(key);
       const type = checkType(options.type ?? (blobType(data) || DEFAULT_TYPE));
+      if (isReadableStream(data)) {
+        const size = (options as { size?: unknown }).size;
+        if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
+          throw new InferloError("IL6039", `storage.put() of a ReadableStream needs its exact size in bytes as { size }, got ${JSON.stringify(size) ?? "undefined"}.`, {
+            fix: 'Pass the length with the stream: await storage.put(key, res.body!, { size: Number(res.headers.get("content-length")), type }). For data of unknown length, read it first (await res.bytes()).',
+          });
+        }
+        const checked = sizedStream(data, key, size);
+        try {
+          if (typeof s.putStream === "function") await s.putStream(key, checked.body, size, type);
+          else await s.put(key, await readStream(checked.body, size), type);
+        } catch (error) {
+          throw checked.failure() ?? error;
+        }
+        return { key, size, type };
+      }
       const bytes = await toBytes(data);
       await s.put(key, bytes, type);
       return { key, size: bytes.byteLength, type };
@@ -154,6 +268,16 @@ export function createStorage(store: StorageStore | undefined): Storage {
       const found = await s.get(key);
       if (!found) return null;
       return new File([found.bytes as Uint8Array<ArrayBuffer>], key.slice(key.lastIndexOf("/") + 1), { type: found.type || DEFAULT_TYPE });
+    },
+    async stream(key) {
+      const s = need();
+      checkStorageKey(key);
+      if (typeof s.getStream === "function") {
+        const found = await s.getStream(key);
+        return found ? { key, size: found.size, type: found.type || DEFAULT_TYPE, body: found.body } : null;
+      }
+      const found = await s.get(key);
+      return found ? { key, size: found.bytes.byteLength, type: found.type || DEFAULT_TYPE, body: bytesStream(found.bytes) } : null;
     },
     async delete(key) {
       const s = need();

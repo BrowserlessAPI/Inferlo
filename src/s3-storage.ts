@@ -15,7 +15,7 @@
  * the day's signing key, and errors name the bucket, the operation and S3's error code, never a credential.
  */
 import { InferloError } from "./errors.ts";
-import type { StorageStore } from "./storage.ts";
+import { readStream, type StorageStore } from "./storage.ts";
 import { ALGORITHM, amzDate, sha256Hex, signV4, uriEncode } from "./sigv4.ts";
 
 export { amzDate, signV4, uriEncode };
@@ -41,11 +41,18 @@ export interface S3StorageOptions {
    * (https://bucket.endpoint/key). Default: true with an endpoint (MinIO, R2), false on AWS S3.
    */
   pathStyle?: boolean;
-  /** Time limit for each request to the store, in milliseconds (1000 to 300000, default 30000). */
+  /**
+   * Time limit for each request to the store, in milliseconds (1000 to 300000, default 30000). For streams
+   * (storage.put(key, stream, { size }) and storage.stream(key)) it is the longest wait without any bytes moving.
+   */
   timeoutMs?: number;
 }
 
 const UNSIGNED = "UNSIGNED-PAYLOAD";
+/** The largest object S3 takes in one PUT: 5 GiB. */
+const MAX_PUT_BYTES = 5 * 1024 ** 3;
+/** Deno's fetch cannot send a ReadableStream body with a Content-Length. */
+const SENDS_STREAMS_CHUNKED = typeof (globalThis as { Deno?: unknown }).Deno !== "undefined";
 const OPTION_KEYS = new Set(["bucket", "region", "accessKeyId", "secretAccessKey", "sessionToken", "endpoint", "pathStyle", "timeoutMs"]);
 /** S3 bucket names: 3 to 63 lowercase letters, digits, dots and dashes (R2 and MinIO follow the same rules). */
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
@@ -108,21 +115,41 @@ export function s3Storage(options: S3StorageOptions): StorageStore {
       fix: "Check that the bucket exists in this region and endpoint, that the access key may read, write and delete objects in it (s3:GetObject, s3:PutObject, s3:DeleteObject), that the server clock is correct, and that the store is reachable.",
     });
 
-  const send = async (operation: string, method: string, key: string, body?: Uint8Array, type?: string): Promise<Response> => {
+  /** A request's time limit: the whole request, or with idle, the longest wait without bytes moving (arm() again). */
+  const deadline = (idle: boolean) => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(new DOMException(`no answer within ${timeoutMs} ms`, "TimeoutError")), timeoutMs);
+      // A download nobody reads must not keep the process alive; the request itself does while it runs.
+      (timer as { unref?: () => void }).unref?.();
+    };
+    arm();
+    return { signal: controller.signal, arm: idle ? arm : () => {}, stop: () => clearTimeout(timer) };
+  };
+
+  const send = async (operation: string, method: string, key: string, body?: Uint8Array | { stream: ReadableStream<Uint8Array>; size: number }, type?: string, limit = deadline(false)): Promise<Response> => {
     const url = objectUrl(key);
     const date = new Date();
-    const payloadHash = body ? await sha256Hex(body) : await sha256Hex("");
+    const streamed = body !== undefined && !(body instanceof Uint8Array);
+    // A stream is not hashed before it is sent (that would mean reading it twice); S3 takes UNSIGNED-PAYLOAD with
+    // the Content-Length, and TLS protects the bytes on the way.
+    const payloadHash = streamed ? UNSIGNED : body ? await sha256Hex(body) : await sha256Hex("");
     const headers: Record<string, string> = { "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate(date).stamp };
+    if (streamed) headers["content-length"] = String(body.size);
     if (type) headers["content-type"] = type;
     if (sessionToken) headers["x-amz-security-token"] = sessionToken;
     const signed = await signV4({ method, url, headers, payloadHash, date, region, accessKeyId, secretAccessKey });
     headers.authorization = `${ALGORITHM} Credential=${signed.credential}, SignedHeaders=${signed.signedHeaders}, Signature=${signed.signature}`;
     let res: Response;
     try {
-      res = await fetch(url, { method, headers, ...(body ? { body: body as Uint8Array<ArrayBuffer> } : {}), redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+      const payload = streamed ? { body: body.stream, duplex: "half" } : body ? { body: body as Uint8Array<ArrayBuffer> } : {};
+      res = await fetch(url, { method, headers, ...payload, redirect: "manual", signal: limit.signal } as RequestInit);
     } catch (error) {
-      const name = (error as { name?: string } | null)?.name;
-      throw fail(operation, key, name === "TimeoutError" ? `no answer within ${timeoutMs} ms` : "the store could not be reached");
+      limit.stop();
+      const timedOut = limit.signal.aborted || (error as { name?: string } | null)?.name === "TimeoutError";
+      throw fail(operation, key, timedOut ? `no answer within ${timeoutMs} ms` : "the store could not be reached");
     }
     return res;
   };
@@ -139,6 +166,81 @@ export function s3Storage(options: S3StorageOptions): StorageStore {
       const res = await send("PutObject", "PUT", key, bytes, type);
       if (!res.ok) return check("PutObject", key, res);
       await res.body?.cancel();
+    },
+    async putStream(key, stream, size, type) {
+      if (size > MAX_PUT_BYTES) {
+        await stream.cancel().catch(() => {});
+        throw new InferloError("IL6039", `s3Storage stores a stream in one request, up to 5 GiB; "${key}" is ${size} bytes.`, {
+          fix: "Split the file into parts of at most 5 GiB under separate keys.",
+        });
+      }
+      // Deno's fetch sends a stream body chunked and drops its Content-Length, which S3 refuses
+      // (MissingContentLength), so on Deno the stream is read into memory and sent as bytes.
+      if (SENDS_STREAMS_CHUNKED) {
+        const res = await send("PutObject", "PUT", key, await readStream(stream, size), type);
+        if (!res.ok) return await check("PutObject", key, res);
+        await res.body?.cancel();
+        return;
+      }
+      const limit = deadline(true);
+      // Every chunk the upload takes restarts the time limit, so large files are not cut off while they move.
+      const counted = stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { limit.arm(); controller.enqueue(chunk); } }));
+      try {
+        const res = await send("PutObject", "PUT", key, { stream: counted, size }, type, limit);
+        if (!res.ok) return await check("PutObject", key, res);
+        await res.body?.cancel();
+      } finally {
+        limit.stop();
+      }
+    },
+    async getStream(key) {
+      const limit = deadline(true);
+      const res = await send("GetObject", "GET", key, undefined, undefined, limit);
+      if (res.status === 404 || !res.ok) {
+        try {
+          if (res.status !== 404) return await check("GetObject", key, res);
+          // A missing key is null; a missing bucket (NoSuchBucket) is a configuration error.
+          const code = s3ErrorCode(await res.text().catch(() => ""));
+          if (code === undefined || code === "NoSuchKey") return null;
+          throw fail("GetObject", key, `HTTP 404 ${code}`);
+        } finally {
+          limit.stop();
+        }
+      }
+      const size = Number(res.headers.get("content-length"));
+      const type = (res.headers.get("content-type") ?? "").split(";")[0]!.trim();
+      if (!res.body || !Number.isSafeInteger(size)) {
+        limit.stop();
+        await res.body?.cancel().catch(() => {});
+        throw fail("GetObject", key, "the answer had no Content-Length");
+      }
+      const reader = res.body.getReader();
+      // The time limit restarts with every chunk, and stops when the stream ends, fails or is cancelled.
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                limit.stop();
+                controller.close();
+              } else {
+                limit.arm();
+                controller.enqueue(value);
+              }
+            } catch {
+              limit.stop();
+              controller.error(fail("GetObject", key, limit.signal.aborted ? `no bytes within ${timeoutMs} ms` : "the connection was lost while reading"));
+            }
+          },
+          cancel(reason) {
+            limit.stop();
+            return reader.cancel(reason);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return { body, size, type };
     },
     async get(key) {
       const res = await send("GetObject", "GET", key);

@@ -1500,7 +1500,9 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
         headers["content-type"] ??= encoded.headers.get("content-type")!;
         body = new Uint8Array(await encoded.arrayBuffer());
       }
-      const req = new Request(url, { method: (options.method ?? "GET").toUpperCase(), headers, body });
+      // A stream body (an upload sent as a ReadableStream) needs duplex: "half" in fetch's Request.
+      const streamed = typeof ReadableStream !== "undefined" && body instanceof ReadableStream;
+      const req = new Request(url, { method: (options.method ?? "GET").toUpperCase(), headers, body, ...(streamed ? { duplex: "half" } : {}) } as RequestInit);
       if ("as" in options) testUsers.set(req, options.as ?? null);
       return app.fetch(req);
     },

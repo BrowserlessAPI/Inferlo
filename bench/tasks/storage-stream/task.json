@@ -1,0 +1,4 @@
+{
+  "title": "Stream large files through storage",
+  "prompt": "Add data exports that can be larger than memory. Keep files in memory with Inferlo's file storage, configured in createApp in src/app.ts. Create src/routes/exports.ts with two routes for signed-in users, and register the module in src/app.ts: `export const uploadExport`, PUT /exports/:name (name: 1 to 64 lowercase letters, digits and dashes), takes the raw request body (any Content-Type, application/octet-stream when there is none) and stores it as a stream, without reading it into memory first, under the key `exports/<user id>/<name>`, answering { key, size, type } with what was stored, or 411 when the request has no Content-Length; `export const downloadExport`, GET /exports/:name, answers the stored file as a stream with its Content-Type and Content-Length, or 404 when the user has no such export."
+}

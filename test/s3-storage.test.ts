@@ -10,9 +10,10 @@ import { SignatureV4 } from "@smithy/signature-v4";
 import { createApp, InferloError, memoryStorage, route, s3Storage, t, type S3StorageOptions } from "../src/index.ts";
 import { signV4, uriEncode } from "../src/s3-storage.ts";
 import { createStorage } from "../src/storage.ts";
-import { storageContract } from "./storage-contract.ts";
+import { storageContract, streamOf } from "./storage-contract.ts";
 
 const quiet = { info() {}, error() {} };
+const IS_DENO = typeof (globalThis as { Deno?: unknown }).Deno !== "undefined";
 const isCode = (code: string) => (e: unknown) => e instanceof InferloError && e.code === code;
 const EXAMPLE = { accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" };
 // How the AWS SDK's S3 presigner calls the signer: the payload is not signed and only host is a signed header.
@@ -73,6 +74,8 @@ interface FakeS3 {
   url: string;
   objects: Map<string, { bytes: Uint8Array; type: string }>;
   requests: string[];
+  /** Each PUT's key, Content-Length and payload hash header. */
+  puts: { key: string; contentLength: number; payload: string }[];
   /** Shifts the stand-in's clock, to test expired links. */
   skewMs: number;
   close(): Promise<void>;
@@ -97,6 +100,7 @@ function parseAmzDate(stamp: string): Date {
 async function startFakeS3(options: { bucket: string; region: string; accessKeyId: string; secretAccessKey: string; sessionToken?: string }): Promise<FakeS3> {
   const objects = new Map<string, { bytes: Uint8Array; type: string }>();
   const requests: string[] = [];
+  const puts: FakeS3["puts"] = [];
   const credentials = { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey, ...(options.sessionToken ? { sessionToken: options.sessionToken } : {}) };
   const signer = new SignatureV4({ service: "s3", region: options.region, credentials, sha256: Sha256, uriEscapePath: false });
   const state = { skewMs: 0 };
@@ -142,7 +146,10 @@ async function startFakeS3(options: { bucket: string; region: string; accessKeyI
         for (const name of ["host", "x-amz-content-sha256", "x-amz-date"]) if (!signedNames.includes(name)) return send(403, xmlError("AccessDenied"));
         if (options.sessionToken && !signedNames.includes("x-amz-security-token")) return send(403, xmlError("InvalidToken"));
         const actual = Buffer.from(await crypto.subtle.digest("SHA-256", body as Uint8Array<ArrayBuffer>)).toString("hex");
-        if (headers["x-amz-content-sha256"] !== actual) return send(400, xmlError("XAmzContentSHA256Mismatch"));
+        // Like S3: a payload is either hashed or sent as UNSIGNED-PAYLOAD, and a PUT always has a Content-Length.
+        if (headers["x-amz-content-sha256"] !== actual && headers["x-amz-content-sha256"] !== "UNSIGNED-PAYLOAD") return send(400, xmlError("XAmzContentSHA256Mismatch"));
+        if (req.method === "PUT" && (req.headers["content-length"] === undefined || req.headers["transfer-encoding"] !== undefined)) return send(411, xmlError("MissingContentLength"));
+        if (req.method === "PUT") puts.push({ key, contentLength: Number(req.headers["content-length"]), payload: headers["x-amz-content-sha256"]! });
       }
 
       const found = objects.get(key);
@@ -173,6 +180,7 @@ async function startFakeS3(options: { bucket: string; region: string; accessKeyI
     url: `http://localhost:${port}`,
     objects,
     requests,
+    puts,
     get skewMs() {
       return state.skewMs;
     },
@@ -284,6 +292,53 @@ describe("s3Storage", () => {
     });
     const otherBucket = createStorage(s3Storage(options({ bucket: "missing-bucket" })));
     await assert.rejects(otherBucket.get("a.txt"), /HTTP 404 NoSuchBucket/, "a missing bucket is an error, not a missing file");
+  });
+
+  test("streams are sent in one PUT with their Content-Length and UNSIGNED-PAYLOAD, and read as they arrive", async () => {
+    const storage = createStorage(s3Storage(options()));
+    const chunks = [new Uint8Array(100_000).fill(7), new Uint8Array(1).fill(8)];
+    s3.puts.length = 0;
+    await storage.put("exports/all.zip", streamOf(chunks), { size: 100_001, type: "application/zip" });
+    if (IS_DENO) {
+      // Deno's fetch cannot send a stream with a Content-Length, so s3Storage sends the bytes, hashed.
+      assert.equal(s3.puts.length, 1);
+      assert.deepEqual([s3.puts[0]!.contentLength, /^[0-9a-f]{64}$/.test(s3.puts[0]!.payload)], [100_001, true]);
+    } else assert.deepEqual(s3.puts, [{ key: "exports/all.zip", contentLength: 100_001, payload: "UNSIGNED-PAYLOAD" }]);
+    assert.equal(s3.objects.get("exports/all.zip")!.bytes.byteLength, 100_001);
+    await storage.put("exports/small.txt", "hashed");
+    assert.match(s3.puts[1]!.payload, /^[0-9a-f]{64}$/, "bytes are still sent with their SHA-256");
+    const read = (await storage.stream("exports/all.zip"))!;
+    assert.deepEqual([read.size, read.type], [100_001, "application/zip"]);
+    assert.equal((await new Response(read.body).arrayBuffer()).byteLength, 100_001);
+  });
+
+  test("a stream larger than 5 GiB is IL6039 before anything is sent", async () => {
+    const storage = createStorage(s3Storage(options()));
+    const before = s3.requests.length;
+    await assert.rejects(storage.put("huge.bin", streamOf([]), { size: 5 * 1024 ** 3 + 1 }), (e: unknown) => isCode("IL6039")(e) && /5 GiB/.test((e as Error).message));
+    assert.equal(s3.requests.length, before);
+  });
+
+  test("stream() of a missing bucket is IL6049; a slow download is cut off after timeoutMs without bytes", async () => {
+    const wrong = createStorage(s3Storage(options({ bucket: "other-bucket" })));
+    await assert.rejects(wrong.stream("a.txt"), (e: unknown) => isCode("IL6049")(e) && /NoSuchBucket/.test((e as Error).message));
+    // A store that sends the headers and one chunk, then nothing.
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain", "content-length": "10" });
+      res.write("12345");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const slow = createStorage(s3Storage(options({ endpoint: `http://localhost:${(server.address() as AddressInfo).port}`, timeoutMs: 1000 })));
+      const read = (await slow.stream("a.txt"))!;
+      assert.equal(read.size, 10);
+      const started = Date.now();
+      await assert.rejects(new Response(read.body).arrayBuffer());
+      assert.ok(Date.now() - started >= 900, "waits for timeoutMs without bytes");
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   test("an unreachable store is 502 IL6049", async () => {
