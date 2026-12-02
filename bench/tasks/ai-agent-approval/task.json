@@ -1,0 +1,4 @@
+{
+  "title": "Durable agent that waits for a person to approve refunds",
+  "prompt": "Create src/lib/refunds.ts. Export two Inferlo AI function tools: `getOrder` (name \"getOrder\", input { orderId: string }, returns { orderId, total: 120 }) and `refundOrder` (name \"refundOrder\", input { orderId: string }, returns { refunded: orderId }). Export `refunds`, an Inferlo durable agent named \"refunds\" on the \"smart\" model alias with both tools and input { orderId: string }, where every refundOrder call must be approved by a person before it runs. Also export `async function decide(app, runId: string, approve: boolean, note?: string)` that records a person's decision on the refund a waiting run of the agent stopped for, and `async function pendingRefunds(app)` that returns the ids of the runs that wait for a decision."
+}

@@ -315,6 +315,15 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL5047
 **Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
 
+### IL5048
+**Invalid agent decision (400).** `app.agents.resume(id, decision)` takes `{ approve: true }` to run the tool call a run waits for, or `{ approve: false, note }` to refuse it, with a note of at most 2000 characters. `app.agents.waiting({ limit })` takes a whole number from 1 to 1000. See [Human approval](ai.md#human-approval).
+
+### IL5049
+**Unknown agent run (404).** No agent run has this id: it was never started, it belongs to a plain job, or it was kept by another job store. Pass the id that `ctx.agents.start()` or `app.agents.start()` returned. See [Durable agents](ai.md#durable-agents).
+
+### IL5050
+**Agent run is not waiting for approval (409).** `app.agents.resume()` only continues runs with status `"waiting"`, and each tool call that needs approval is decided once. List the runs that wait with `app.agents.waiting()`. See [Human approval](ai.md#human-approval).
+
 ## App configuration (6xxx)
 
 ### IL6001

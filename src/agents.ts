@@ -21,7 +21,7 @@ import { callModel, type AI } from "./ai/index.ts";
 import type { Message, ToolCall } from "./ai/providers.ts";
 import { functionToolSpec, isTool, runFunctionTool, type ToolDef } from "./ai/tool.ts";
 import { InferloError } from "./errors.ts";
-import { AGENT_JOB_PREFIX, failWithoutRetry, type EnqueueOptions, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
+import { AGENT_JOB_PREFIX, failWithoutRetry, JOB_WAITS, type EnqueueOptions, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
 import { t, ValidationError, type AnySchema, type InferInput } from "./schema.ts";
 
 export interface AgentOptions<I extends AnySchema> {
@@ -33,6 +33,11 @@ export interface AgentOptions<I extends AnySchema> {
   system?: string;
   /** Tools the model may call: function tools made with tool(name, { description, input }).handle(fn). */
   tools?: readonly ToolDef[];
+  /**
+   * Tools (from tools) that only run after a person approves the call: the run stops as "waiting" with the call
+   * stored, and app.agents.resume(id, { approve, note }) continues it.
+   */
+  approval?: readonly ToolDef[];
   /** Most model calls in one run, tool rounds plus the final answer (default 10, at most 100). More fails the run with IL5010. */
   maxSteps?: number;
   /** Extra attempts after a failure (a provider outage, a tool that throws), each continuing from the last stored step. Default 3. */
@@ -85,7 +90,10 @@ export interface AgentUsage {
   cost: number;
 }
 
-/** "pending": queued or waiting for a retry, "running", "done" (output is set) or "failed" (error says why). */
+/**
+ * "pending": queued or waiting for a retry, "running", "waiting" (for a person to approve a tool call, see approval),
+ * "done" (output is set) or "failed" (error says why).
+ */
 export type AgentRunStatus = JobStatus;
 
 export interface AgentRun {
@@ -104,6 +112,8 @@ export interface AgentRun {
   usage: AgentUsage;
   /** The model's final answer once the run is done, otherwise null. */
   output: string | null;
+  /** The tool call waiting for approval, while status is "waiting". */
+  approval?: AgentApproval;
   /** Message of the last failure (a run that failed, or one waiting for a retry). */
   error?: string;
   /** Attempts started so far. */
@@ -114,18 +124,46 @@ export interface AgentRun {
   updatedAt: Date;
 }
 
-/** ctx.agents in route handlers: start runs. */
+/** A tool call that waits for a person's decision. */
+export interface AgentApproval {
+  /** The tool call's id. */
+  toolCallId: string;
+  /** The tool's name. */
+  name: string;
+  /** The arguments the model chose, as the tool would get them. */
+  input: unknown;
+}
+
+/** app.agents.resume(id, decision). */
+export interface ResumeOptions {
+  /** true runs the tool call; false sends the model a refusal instead (status 403), with the note. */
+  approve: boolean;
+  /** Why, for the model (up to 2000 characters): "Refunds over 100 EUR need a manager." */
+  note?: string;
+}
+
+/**
+ * ctx.agents in route handlers and app.agents: start, read and resume runs. In a request with a tenant, ctx.agents
+ * only sees that tenant's runs (get returns null, resume raises IL5049 and waiting leaves the others out).
+ */
 export interface Agents {
   /** Validate the input and queue a run. Returns the run, status "pending". */
   start<A extends AgentDef>(agent: A, input: AgentInput<A>, options?: StartOptions): Promise<AgentRun>;
+  /** A run by id, or null. */
+  get(id: string): Promise<AgentRun | null>;
+  /**
+   * Decide on the tool call a waiting run stopped for: approve runs it, otherwise the model gets the refusal. The run
+   * is queued to continue (status "pending") and returned. IL5048 for an invalid decision, IL5049 for an unknown run, IL5050 for a run that is not waiting.
+   */
+  resume(id: string, decision: ResumeOptions): Promise<AgentRun>;
+  /** Runs waiting for approval, longest waiting first (at most limit, default 100). */
+  waiting(options?: { limit?: number }): Promise<AgentRun[]>;
 }
 
-/** app.agents: start and inspect runs. */
+/** app.agents: ctx.agents for the whole app, and the registered agents. */
 export interface AppAgents extends Agents {
   /** The registered agents. */
   readonly list: readonly AgentDef[];
-  /** A run by id, or null. */
-  get(id: string): Promise<AgentRun | null>;
 }
 
 const AGENT_NAME = /^[a-z][a-z0-9-]{0,62}$/;
@@ -154,6 +192,11 @@ export function agent<I extends AnySchema>(name: string, options: AgentOptions<I
           if (names.has(entry.name)) problems.push(`two tools are named "${entry.name}"`);
           names.add(entry.name);
         }
+      }
+    }
+    if (o.approval !== undefined) {
+      if (!Array.isArray(o.approval) || !o.approval.every((entry) => isTool(entry) && Array.isArray(o.tools) && o.tools.includes(entry))) {
+        problems.push("approval must be an array of tools that are also in tools");
       }
     }
     if (o.maxSteps !== undefined && (!Number.isInteger(o.maxSteps) || o.maxSteps < 1 || o.maxSteps > MAX_STEPS)) problems.push(`maxSteps must be a whole number from 1 to ${MAX_STEPS}`);
@@ -199,6 +242,10 @@ export function collectAgents(sources: readonly AgentSource[] | undefined): Agen
 interface AgentState {
   steps: StoredStep[];
   output?: string;
+  /** The call the run waits for a decision on. */
+  waiting?: AgentApproval;
+  /** Decisions on approval calls, by tool call id. */
+  decisions?: Record<string, ResumeOptions>;
 }
 
 interface StoredStep {
@@ -211,11 +258,11 @@ interface StoredStep {
 }
 
 /** A store that keeps agent steps: the memory and Postgres job stores. */
-type StateStore = JobStore & Required<Pick<JobStore, "getState" | "setState">>;
+type StateStore = JobStore & Required<Pick<JobStore, "getState" | "setState" | "find">>;
 
 /** Raise IL5047 when agents are registered but the job store cannot keep their steps. */
 export function checkAgentStore(agents: readonly AgentDef[], store: JobStore, queue: string): asserts store is StateStore {
-  if (!agents.length || (typeof store.getState === "function" && typeof store.setState === "function")) return;
+  if (!agents.length || (typeof store.getState === "function" && typeof store.setState === "function" && typeof store.find === "function")) return;
   throw new InferloError("IL5047", `Agents need a job store that keeps their steps, but the "${queue}" job store does not.`, {
     fix: 'Use createApp({ jobQueue: { store: "database" } }) on Postgres, or the default memory store in development and tests.',
   });
@@ -227,6 +274,7 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
   const maxSteps = o.maxSteps ?? 10;
   const tools = new Map((o.tools ?? []).map((tool) => [tool.name, tool]));
   const specs = tools.size ? [...tools.values()].map(functionToolSpec) : undefined;
+  const needsApproval = new Set((o.approval ?? []).map((tool) => tool.name));
   const firstMessage = (input: unknown): string => (typeof input === "string" ? input : JSON.stringify(input));
 
   const messagesOf = (input: unknown, state: AgentState): Message[] => {
@@ -240,8 +288,12 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
     return messages;
   };
 
-  const runCall = async (call: ToolCall): Promise<AgentToolCall & { text: string }> => {
+  const runCall = async (call: ToolCall, decision: ResumeOptions | undefined): Promise<AgentToolCall & { text: string }> => {
     const base = { id: call.id, name: call.name, input: call.input };
+    if (decision && !decision.approve) {
+      const output = { error: "not_approved", message: "A person did not approve this tool call.", ...(decision.note ? { note: decision.note } : {}) };
+      return { ...base, status: 403, output, isError: true, text: JSON.stringify(output) };
+    }
     const tool = tools.get(call.name);
     if (!tool) {
       const text = `Unknown tool "${call.name}". Available tools: ${[...tools.keys()].join(", ") || "none"}.`;
@@ -268,7 +320,14 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
         // Tool calls of the last step that have no stored result yet: run them, storing each result as it comes.
         if (last && last.results.length < last.calls.length) {
           for (const call of last.calls.slice(last.results.length)) {
-            last.results.push(await runCall(call));
+            const decision = state.decisions?.[call.id];
+            if (needsApproval.has(call.name) && !decision) {
+              // Stop until a person decides (app.agents.resume); the job ends as "waiting" and is not claimed again.
+              state.waiting = { toolCallId: call.id, name: call.name, input: call.input };
+              await save();
+              return JOB_WAITS;
+            }
+            last.results.push(await runCall(call, decision));
             await save();
           }
           continue;
@@ -297,6 +356,7 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
 }
 
 function runOf(record: JobRecord, state: AgentState | null): AgentRun {
+  const waiting = record.status === "waiting" ? state?.waiting : undefined;
   const stored = (record.input ?? {}) as { input?: unknown; for?: string };
   const steps: AgentStep[] = (state?.steps ?? []).map((s) => ({ text: s.text, toolCalls: s.results.map(({ text: _text, ...call }) => call), usage: s.usage }));
   const usage = steps.reduce((sum, s) => ({ inputTokens: sum.inputTokens + s.usage.inputTokens, outputTokens: sum.outputTokens + s.usage.outputTokens, cost: sum.cost + s.usage.cost }), { inputTokens: 0, outputTokens: 0, cost: 0 });
@@ -313,13 +373,21 @@ function runOf(record: JobRecord, state: AgentState | null): AgentRun {
     updatedAt: record.updatedAt,
   };
   if (stored.for) run.for = stored.for;
+  if (waiting) run.approval = { ...waiting };
   if (record.lastError && record.status !== "done") run.error = record.lastError;
   if (record.tenantId) run.tenantId = record.tenantId;
   return run;
 }
 
 /** app.agents, and ctx.agents for a request (start through the request's ctx.jobs, so runs keep its tenant). Internal. */
-export function createAgents(list: readonly AgentDef[], jobDefs: ReadonlyMap<string, JobDef>, jobs: Jobs, store: JobStore): AppAgents & { forJobs(jobs: Jobs): Agents } {
+export function createAgents(list: readonly AgentDef[], jobDefs: ReadonlyMap<string, JobDef>, jobs: Jobs, store: JobStore): AppAgents & { forJobs(jobs: Jobs, tenantId: string | null): Agents } {
+  const states = store as StateStore;
+  const read = async (id: string, tenantId: string | null): Promise<{ record: JobRecord; state: AgentState | null } | null> => {
+    const record = typeof id === "string" ? await store.get(id) : null;
+    if (!record || !record.name.startsWith(AGENT_JOB_PREFIX) || !list.length) return null;
+    if (tenantId !== null && record.tenantId !== tenantId) return null;
+    return { record, state: ((await states.getState(id)) as AgentState | null) ?? null };
+  };
   const registered = (a: AgentDef): JobDef => {
     const found = isAgent(a) && list.includes(a) ? jobDefs.get(a.name) : undefined;
     if (!found) {
@@ -337,14 +405,47 @@ export function createAgents(list: readonly AgentDef[], jobDefs: ReadonlyMap<str
     const record = await queue.enqueue(job, { input, ...(forId === undefined ? {} : { for: forId }) } as never, enqueue);
     return runOf(record, null);
   };
-  return {
-    list,
-    start: startWith(jobs),
-    forJobs: (queue) => ({ start: startWith(queue) }),
+  const scoped = (queue: Jobs, tenantId: string | null): Agents => ({
+    start: startWith(queue),
     async get(id) {
-      const record = await store.get(id);
-      if (!record || !record.name.startsWith(AGENT_JOB_PREFIX)) return null;
-      return runOf(record, ((await store.getState?.(id)) as AgentState | null | undefined) ?? null);
+      const found = await read(id, tenantId);
+      return found ? runOf(found.record, found.state) : null;
     },
-  };
+    async resume(id, decision) {
+      const d = decision as Partial<ResumeOptions> | undefined;
+      if (!d || typeof d !== "object" || typeof d.approve !== "boolean" || (d.note !== undefined && (typeof d.note !== "string" || d.note.length > 2000))) {
+        throw new InferloError("IL5048", "app.agents.resume(id, decision) needs { approve: true } or { approve: false, note }, with a note of at most 2000 characters.", {
+          status: 400,
+          fix: 'Call app.agents.resume(run.id, { approve: true }) to run the tool call, or { approve: false, note: "Refunds over 100 EUR need a manager." } to refuse it.',
+        });
+      }
+      const found = await read(id, tenantId);
+      if (!found) throw new InferloError("IL5049", `No agent run has the id "${String(id).slice(0, 100)}".`, { status: 404, fix: "Pass the id of a run that ctx.agents.start() or app.agents.start() returned." });
+      const { record, state } = found;
+      if (record.status !== "waiting" || !state?.waiting) {
+        throw new InferloError("IL5050", `Agent run ${record.id} is ${record.status}, not waiting for approval.`, {
+          status: 409,
+          fix: 'Resume only runs with status "waiting" (app.agents.waiting() lists them); a run is resumed once per tool call that needs approval.',
+        });
+      }
+      const call = state.waiting;
+      state.decisions = { ...state.decisions, [call.toolCallId]: { approve: d.approve, ...(d.note ? { note: d.note } : {}) } };
+      delete state.waiting;
+      await states.setState(record.id, state);
+      // Queued to continue now: the next worker poll (or runDue) picks it up, on any instance.
+      await store.update(record.id, { status: "pending", runAt: new Date() });
+      return runOf({ ...record, status: "pending", runAt: new Date(), updatedAt: new Date() }, state);
+    },
+    async waiting(options = {}) {
+      const limit = options.limit ?? 100;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+        throw new InferloError("IL5048", "app.agents.waiting({ limit }) takes a whole number from 1 to 1000.", { status: 400, fix: "Leave limit out (100) or pass limit: 50." });
+      }
+      const names = list.map((a) => AGENT_JOB_PREFIX + a.name);
+      if (!names.length) return [];
+      const records = await states.find({ status: "waiting", names, limit, ...(tenantId === null ? {} : { tenantId }) });
+      return Promise.all(records.map(async (record) => runOf(record, ((await states.getState(record.id)) as AgentState | null) ?? null)));
+    },
+  });
+  return { list, ...scoped(jobs, null), forJobs: scoped };
 }

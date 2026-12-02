@@ -104,7 +104,7 @@ describe("agent(): definitions", () => {
     const app = appWith(scripted());
     const d = app.describe();
     assert.deepEqual(d.agents, [
-      { name: "support", summary: "Answers order questions", model: "smart", tools: ["lookup", "save"], maxSteps: 10, retries: 3, input: support.options.input.toJSONSchema() },
+      { name: "support", summary: "Answers order questions", model: "smart", tools: ["lookup", "save"], approval: [], maxSteps: 10, retries: 3, input: support.options.input.toJSONSchema() },
     ]);
     assert.deepEqual(d.jobs, []);
     assert.deepEqual(app.jobs.list, []);
@@ -223,6 +223,137 @@ describe("agent runs", () => {
   });
 });
 
+let refunds = 0;
+const refund = tool("refund", { description: "Refund an order", input: t.object({ orderId: t.string() }) }).handle(({ input }) => {
+  refunds++;
+  return { refunded: input.orderId };
+});
+const refunder = agent("refunder", { model: "smart", tools: [lookup, refund], approval: [refund], input: t.object({ orderId: t.string() }) });
+
+/** Looks the order up and asks for a refund in one step, then answers with what the tools returned. */
+const refundModel = () =>
+  mockProvider({
+    respond: (r) => {
+      const results = r.messages.filter((m) => m.role === "tool");
+      if (results.length) return `Result: ${results.map((m) => m.content).join(" | ")}`;
+      const { orderId } = JSON.parse(r.messages.find((m) => m.role === "user")!.content) as { orderId: string };
+      return { toolCalls: [{ name: "lookup", input: { orderId } }, { name: "refund", input: { orderId } }] };
+    },
+  });
+const refundApp = (provider: ReturnType<typeof mockProvider>, store?: JobStore) =>
+  createApp({ ai: { providers: { mock: provider }, models: { smart: "mock:m" } }, agents: [refunder], jobQueue: store ? { store } : undefined, logger: quiet });
+
+describe("agent approval", () => {
+  test("a call to an approval tool stops the run as waiting; approving runs the tool and the run continues", async () => {
+    ran.lookup = 0;
+    refunds = 0;
+    const provider = refundModel();
+    const app = refundApp(provider);
+    assert.deepEqual(app.describe().agents[0]!.approval, ["refund"]);
+    const { id } = await app.agents.start(refunder, { orderId: "R1" });
+    assert.deepEqual(await app.jobs.runDue(), { done: 1, retried: 0, failed: 0 });
+    const waiting = (await app.agents.get(id))!;
+    assert.equal(waiting.status, "waiting");
+    assert.deepEqual(waiting.approval, { toolCallId: waiting.approval!.toolCallId, name: "refund", input: { orderId: "R1" } });
+    assert.equal(refunds, 0, "the refund waits for a person");
+    assert.equal(ran.lookup, 1, "tools before it in the step ran");
+    assert.deepEqual(waiting.steps[0]!.toolCalls.map((c) => c.name), ["lookup"]);
+    assert.deepEqual((await app.agents.waiting()).map((r) => r.id), [id]);
+    // A waiting run is not claimed again, however late it is.
+    assert.deepEqual(await app.jobs.runDue({ now: new Date(Date.now() + 86_400_000) }), { done: 0, retried: 0, failed: 0 });
+    assert.equal(provider.calls.length, 1);
+
+    const resumed = await app.agents.resume(id, { approve: true });
+    assert.equal(resumed.status, "pending");
+    assert.equal(resumed.approval, undefined);
+    assert.deepEqual(await app.agents.waiting(), []);
+    await app.jobs.runDue();
+    const run = (await app.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.equal(refunds, 1);
+    assert.equal(ran.lookup, 1);
+    assert.equal(provider.calls.length, 2, "the model was not asked again for the step it answered");
+    assert.equal(run.output, 'Result: {"orderId":"R1","status":"shipped"} | {"refunded":"R1"}');
+    // A run is resumed once per approval.
+    await assert.rejects(app.agents.resume(id, { approve: true }), (e: unknown) => e instanceof InferloError && e.code === "IL5050" && e.status === 409 && /is done, not waiting/.test(e.message));
+  });
+
+  test("refusing sends the model a 403 tool result with the note, and the tool does not run", async () => {
+    refunds = 0;
+    const app = refundApp(refundModel());
+    const { id } = await app.agents.start(refunder, { orderId: "R2" });
+    await app.jobs.runDue();
+    await app.agents.resume(id, { approve: false, note: "Refunds need a manager." });
+    await app.jobs.runDue();
+    const run = (await app.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.equal(refunds, 0);
+    const refused = run.steps[0]!.toolCalls[1]!;
+    assert.deepEqual([refused.name, refused.status, refused.isError], ["refund", 403, true]);
+    assert.deepEqual(refused.output, { error: "not_approved", message: "A person did not approve this tool call.", note: "Refunds need a manager." });
+    assert.match(run.output!, /not_approved.*Refunds need a manager/);
+  });
+
+  test("invalid decisions raise IL5048, unknown runs IL5049, and approval tools must be in tools (IL5045)", async () => {
+    const app = refundApp(refundModel());
+    const { id } = await app.agents.start(refunder, { orderId: "R3" });
+    await app.jobs.runDue();
+    for (const bad of [undefined, {}, { approve: "yes" }, { approve: false, note: "x".repeat(2001) }]) {
+      await assert.rejects(app.agents.resume(id, bad as never), (e: unknown) => e instanceof InferloError && e.code === "IL5048" && e.status === 400);
+    }
+    await assert.rejects(app.agents.resume("00000000-0000-4000-8000-000000000000", { approve: true }), (e: unknown) => e instanceof InferloError && e.code === "IL5049" && e.status === 404);
+    await assert.rejects(app.agents.waiting({ limit: 0 }), (e: unknown) => e instanceof InferloError && e.code === "IL5048");
+    assert.equal((await app.agents.get(id))!.status, "waiting");
+    assert.throws(() => agent("x", { input: t.object({}), tools: [lookup], approval: [refund] }), (e: unknown) => e instanceof InferloError && e.code === "IL5045" && /approval must be an array of tools that are also in tools/.test(e.message));
+  });
+
+  test("a waiting run survives a restart and is resumed from another instance", async () => {
+    refunds = 0;
+    const store = memoryJobStore();
+    const before = refundApp(refundModel(), store);
+    const { id } = await before.agents.start(refunder, { orderId: "R4" });
+    await before.jobs.runDue();
+    const after = refundApp(refundModel(), store);
+    const [waiting] = await after.agents.waiting();
+    assert.equal(waiting!.id, id);
+    await after.agents.resume(id, { approve: true });
+    await after.jobs.runDue();
+    assert.equal((await after.agents.get(id))!.status, "done");
+    assert.equal(refunds, 1);
+  });
+});
+
+describe("agents and tenants", () => {
+  test("ctx.agents in a tenant's request starts runs for that tenant and sees only its runs", async () => {
+    const app = createApp({
+      ai: { providers: { mock: refundModel() }, models: { smart: "mock:m" } },
+      agents: [refunder],
+      auth: { resolve: () => null },
+      logger: quiet,
+      routes: [
+        route.post("/refunds", { body: t.object({ orderId: t.string() }) }).handle(({ body, agents }) => agents.start(refunder, body)),
+        route.get("/refunds/waiting").handle(async ({ agents }) => (await agents.waiting()).map((r) => r.id)),
+        route.get("/refunds/:id", { params: t.object({ id: t.uuid() }) }).handle(async ({ params, agents }) => (await agents.get(params.id))?.status ?? "none"),
+        route.post("/refunds/:id/approve", { params: t.object({ id: t.uuid() }) }).handle(({ params, agents }) => agents.resume(params.id, { approve: true })),
+      ],
+    });
+    const a = { id: "11111111-1111-4111-8111-111111111111", tenantId: "org-a" };
+    const b = { id: "22222222-2222-4222-8222-222222222222", tenantId: "org-b" };
+    const started = await readJson<{ id: string; tenantId?: string }>(await app.request("/refunds", { method: "POST", as: a, json: { orderId: "T1" } }));
+    assert.equal(started.tenantId, "org-a");
+    await app.jobs.runDue();
+    assert.deepEqual(await readJson(await app.request("/refunds/waiting", { as: a })), [started.id]);
+    assert.deepEqual(await readJson(await app.request("/refunds/waiting", { as: b })), []);
+    assert.equal(await readJson(await app.request(`/refunds/${started.id}`, { as: b })), "none");
+    assert.equal(await readJson(await app.request(`/refunds/${started.id}`, { as: a })), "waiting");
+    const refused = await app.request(`/refunds/${started.id}/approve`, { method: "POST", as: b });
+    assert.equal(refused.status, 404);
+    assert.equal((await readJson<{ error: { code: string } }>(refused, 404)).error.code, "IL5049");
+    assert.equal((await app.request(`/refunds/${started.id}/approve`, { method: "POST", as: a })).status, 200);
+    assert.deepEqual((await app.agents.waiting()).map((r) => r.id), []);
+  });
+});
+
 describe("agent runs on Postgres", { skip: !PG_URL && "set INFERLO_TEST_DATABASE_URL" }, () => {
   test("steps are stored in inferlo_jobs, so a run resumes on another instance after a restart", async () => {
     ran.lookup = ran.save = 0;
@@ -251,6 +382,28 @@ describe("agent runs on Postgres", { skip: !PG_URL && "set INFERLO_TEST_DATABASE
     assert.equal(second.calls.length, 1);
     assert.deepEqual(ran, { lookup: 1, save: 2 });
     assert.equal(run.output, 'Done: {"orderId":"PG1","status":"shipped"} | {"saved":"asked about order"}');
+    await after.close();
+  });
+
+  test("a waiting run is stored with its call, listed and resumed on another instance", async () => {
+    refunds = 0;
+    const make = (db: ReturnType<typeof postgres>) =>
+      createApp({ db, ai: { providers: { mock: refundModel() }, models: { smart: "mock:m" } }, agents: [refunder], jobQueue: { store: "database" }, logger: quiet });
+    const before = make(postgres({ url: PG_URL! }));
+    const { id } = await before.agents.start(refunder, { orderId: "PG2" });
+    await before.jobs.runDue();
+    assert.equal((await before.agents.get(id))!.status, "waiting");
+    await before.close();
+    const after = make(postgres({ url: PG_URL! }));
+    const waiting = await after.agents.waiting({ limit: 1000 });
+    const run = waiting.find((r) => r.id === id)!;
+    assert.deepEqual(run.approval, { toolCallId: run.approval!.toolCallId, name: "refund", input: { orderId: "PG2" } });
+    await after.agents.resume(id, { approve: true });
+    await after.jobs.runDue();
+    const done = (await after.agents.get(id))!;
+    assert.equal(done.status, "done");
+    assert.equal(done.output, 'Result: {"orderId":"PG2","status":"shipped"} | {"refunded":"PG2"}');
+    assert.equal(refunds, 1);
     await after.close();
   });
 });

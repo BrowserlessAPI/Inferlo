@@ -1263,7 +1263,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
               return tenantQueues().events;
             },
             get agents() {
-              return agents.forJobs(tenantQueues().jobs);
+              return agents.forJobs(tenantQueues().jobs, tenantOf(tenantScope(user)));
             },
             cache,
             storage,
@@ -1473,7 +1473,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
     ai,
     jobs,
     events,
-    agents: { list: agents.list, start: agents.start, get: agents.get },
+    agents: { list: agents.list, start: agents.start, get: agents.get, resume: agents.resume, waiting: agents.waiting },
     cache,
     storage,
     mail,

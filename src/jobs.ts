@@ -91,7 +91,8 @@ export interface EnqueueOptions {
   tenantId?: string | null;
 }
 
-export type JobStatus = "pending" | "running" | "done" | "failed";
+/** "waiting": an agent run stopped for a human decision (app.agents.resume); waiting jobs are never claimed. */
+export type JobStatus = "pending" | "running" | "done" | "failed" | "waiting";
 
 export interface JobRecord {
   id: string;
@@ -149,6 +150,8 @@ export interface JobStore {
   getState?(id: string): Promise<unknown>;
   /** Replace the stored state of a job (JSON). */
   setState?(id: string, state: unknown): Promise<void>;
+  /** Up to limit jobs with this status named in names, oldest first (app.agents.waiting()). */
+  find?(query: { status: JobStatus; names: readonly string[]; limit: number; tenantId?: string }): Promise<JobRecord[]>;
 }
 
 export interface RunResult {
@@ -205,6 +208,9 @@ export function failWithoutRetry<E extends object>(error: E): E {
   finalErrors.add(error);
   return error;
 }
+
+/** What a job handler returns to end its attempt as "waiting" instead of "done". Internal: used by agents. */
+export const JOB_WAITS: unique symbol = Symbol("inferlo.job.waits");
 const BASE_DELAY_MS = 10_000;
 const MAX_DELAY_MS = 3_600_000;
 
@@ -331,6 +337,13 @@ export function memoryJobStore(): JobStore {
     },
     async setState(id, state) {
       if (records.has(id)) states.set(id, JSON.stringify(state ?? null));
+    },
+    async find({ status, names, limit, tenantId }) {
+      return [...records.values()]
+        .filter((r) => r.status === status && names.includes(r.name) && (tenantId === undefined || r.tenantId === tenantId))
+        .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.createdAt.getTime() - b.createdAt.getTime())
+        .slice(0, limit)
+        .map(copy);
     },
   };
 }
@@ -464,6 +477,14 @@ export function databaseJobStore(adapter: Adapter, options: { staleAfterMs?: num
       await table();
       // Also reports the job alive: a run that keeps storing steps is not stuck.
       await sql(`UPDATE "inferlo_jobs" SET "state" = $2::text::jsonb, "updated_at" = now() WHERE "id" = $1`, [id, JSON.stringify(state ?? null)]);
+    },
+    async find({ status, names, limit, tenantId }) {
+      await table();
+      if (!names.length) return [];
+      const params: unknown[] = [status, names, Math.max(0, Math.floor(limit))];
+      const tenant = tenantId === undefined ? "" : ` AND "tenant_id" = $${params.push(tenantId)}`;
+      const rows = await sql(`SELECT ${JOB_COLUMNS} FROM "inferlo_jobs" WHERE "status" = $1 AND "name" = ANY($2)${tenant} ORDER BY "updated_at", "created_at" LIMIT $3`, params);
+      return rows.map(fromRow);
     },
   };
 }
@@ -811,8 +832,9 @@ export function createJobs(list: readonly JobDef[], runtime: JobRuntime, crons: 
       const tenantId = record.tenantId ?? null;
       const scoped = tenantId ? withTenant({ jobs, events }, tenantId) : { jobs, events };
       const db = tenantId ? ((runtime.db as unknown as DbHelpers).$tenant(tenantId) as unknown as AppDb) : runtime.db;
-      await def.handler({ input: parse(def, record.input), db, ai: runtime.ai, jobs: scoped.jobs, events: scoped.events, cache: runtime.cache, storage: runtime.storage ?? noStorage, mail: runtime.mail ?? noMail, sockets: (runtime.sockets ?? noSockets).forTenant(tenantId), id: record.id, attempt: record.attempts, tenantId, audit: runtime.audit({ name: record.name, id: record.id, tenantId }) });
-      await runtime.store.update(record.id, { status: "done" });
+      const outcome = await def.handler({ input: parse(def, record.input), db, ai: runtime.ai, jobs: scoped.jobs, events: scoped.events, cache: runtime.cache, storage: runtime.storage ?? noStorage, mail: runtime.mail ?? noMail, sockets: (runtime.sockets ?? noSockets).forTenant(tenantId), id: record.id, attempt: record.attempts, tenantId, audit: runtime.audit({ name: record.name, id: record.id, tenantId }) });
+      // A job that waits (an agent run stopped for approval) finished its attempt; it counts as done here.
+      await runtime.store.update(record.id, { status: outcome === JOB_WAITS ? "waiting" : "done" });
       return "done";
     } catch (error) {
       fail?.(error);
