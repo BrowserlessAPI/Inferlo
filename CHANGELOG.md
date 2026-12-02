@@ -4,7 +4,14 @@ All notable changes are listed here. Inferlo follows [semantic versioning](https
 
 ## Unreleased
 
-- **Breaking:** PostgreSQL 15 is now the oldest supported PostgreSQL. PostgreSQL 14 reached its end of life upstream on 2026-11-12 and is no longer tested; CI runs PostgreSQL 15, 16, 17, 18 and latest, and the pgvector, Drizzle, TypeORM, Kysely, Knex, MikroORM, postgres.js, Better Auth, Sequelize and Prisma jobs run their oldest supported versions on PostgreSQL 15. Inferlo did not change for this, so apps still on PostgreSQL 14 keep working with this release, but upgrade the database (to 15 or newer, supported upstream until 2027-11-11 and later) before relying on fixes for it. See [Support policy](docs/support.md).
+### Breaking
+
+- PostgreSQL 15 is now the oldest supported PostgreSQL. PostgreSQL 14 reached its end of life upstream on 2026-11-12 and is no longer tested; CI runs PostgreSQL 15, 16, 17, 18 and latest, and the pgvector, Drizzle, TypeORM, Kysely, Knex, MikroORM, postgres.js, Better Auth, Sequelize and Prisma jobs run their oldest supported versions on PostgreSQL 15. Inferlo did not change for this, so apps still on PostgreSQL 14 keep working with this release, but upgrade the database (to 15 or newer, supported upstream until 2027-11-11 and later) before relying on fixes for it. See [Support policy](docs/support.md).
+- NATS JetStream events now need nats-server 2.14 or newer: NATS patches only its two newest lines (2.15 and 2.14), and 2.11 and 2.12 get no more releases. The NATS CI job runs on 2.14 and latest.
+
+### Changed
+
+- New versions in CI: PostgreSQL 19 (released 2026-11-19) as its own job and in the Node.js jobs, MySQL 9.7 (the newer LTS line, next to 8.4 and latest) and TypeScript 6.0 (the last JavaScript-based line, next to 5.9 and the latest, 7). CI uses `actions/checkout` 7 and `actions/setup-node` 7; the Release workflow uses `actions/setup-node` 6, because 7 no longer sets the placeholder npm token that `npm ci` needs before publishing. Development dependencies are updated to their newest compatible releases.
 
 ## 0.10.0 - 2026-11-10
 

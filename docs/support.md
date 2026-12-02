@@ -62,7 +62,7 @@ Every version range below is tested in CI on its oldest supported and its latest
 | Cloudflare Workers (`export default app`) | Compatibility date 2025-04-01 and later with `nodejs_compat`, tested in workerd through Miniflare 4.20250405.0 (the first Miniflare 4 release) and the latest Miniflare |
 | Deno | 2.9.0 and newer (Deno supports only its newest minor line) |
 | Other runtimes with Web APIs | Work through `app.fetch`; not tested in CI |
-| PostgreSQL | Every major version still supported upstream: 15 and newer (14 reached its end of life on 2026-11-12; 15 is supported until 2027-11-11) |
+| PostgreSQL | Every major version still supported upstream: 15 to 19 (14 reached its end of life on 2026-11-12; 15 is supported until 2027-11-11) |
 | MySQL (`mysql()` from `/mysql`) | MySQL 8.4 (the oldest line still supported upstream; 8.0 ended in April 2026) and newer, with `mysql2` 3.0.0 and newer |
 | SQLite (`sqlite()` from `/sqlite`) | The SQLite built into the runtime: `node:sqlite` on Node.js 22.18 and newer, Bun 1.3.0 and newer and Deno 2.9.0 and newer |
 | pgvector (`t.vector(n)` fields and vector search) | 0.5.0 and newer |
@@ -91,7 +91,7 @@ Every version range below is tested in CI on its oldest supported and its latest
 | Apollo Server (`/graphql`: `graphqlSchema` with `graphqlContext`) | `@apollo/server` 5.0.0 and newer, with `graphql` 16 |
 | Mastra (`/mastra`: `toMastraModel`, `toMastraTools`) | `@mastra/core` 1.0.0 and newer |
 | Zod, ArkType and Valibot schemas in the AI module (`ai.generate({ output })`, `tool()` input) | zod 4.2 and later, arktype 2.1.28 and later, `@valibot/to-json-schema` 1.5 and later |
-| NATS JetStream events (`/nats`: `natsEventTransport`) | nats-server 2.11 and newer with JetStream, `@nats-io/jetstream` 3.0.0 and newer |
+| NATS JetStream events (`/nats`: `natsEventTransport`) | nats-server 2.14 and newer with JetStream, `@nats-io/jetstream` 3.0.0 and newer |
 | RabbitMQ events (`/rabbitmq`: `rabbitmqEventTransport`) | RabbitMQ 4.3 and newer, `amqplib` 0.10.9 and newer |
 | Kafka events (`/kafka`: `kafkaEventTransport`) | Apache Kafka 4.1 and newer, `@confluentinc/kafka-javascript` 1.0.0 and newer (on Node.js; on Node.js 24 and later, a client release with prebuilt binaries for it) |
 | BullMQ job queue (`/bullmq`: `bullmqJobStore`) | `bullmq` 5.0.0 and newer, on Redis 6.2 and newer |

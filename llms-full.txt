@@ -89,7 +89,7 @@ Inferlo is also designed so AI coding tools (Claude Code, Cursor, Codex, NeonCod
 
 Requires Node.js 22.18+, Bun 1.3+ or Deno 2.9+. TypeScript runs directly with no build step.
 
-Every release is tested on Node.js 22.18, 22, 24, 26 and the current release; Bun 1.3.0 and latest; Deno 2.9.0 and latest; PostgreSQL 15, 16, 17, 18 and latest; and TypeScript 5.9 and latest.
+Every release is tested on Node.js 22.18, 22, 24, 26 and the current release; Bun 1.3.0 and latest; Deno 2.9.0 and latest; PostgreSQL 15, 16, 17, 18, 19 and latest; MySQL 8.4, 9.7 and latest; and TypeScript 5.9, 6.0 and latest.
 
 ```bash
 npx @browserlessapi/inferlo new my-app
@@ -2351,7 +2351,7 @@ Keys, trimming and the details of the Redis transport are in [Redis, "Events"](r
 
 ### NATS JetStream
 
-Services that already run NATS use `natsEventTransport` from `@browserlessapi/inferlo/nats` (needs `@nats-io/jetstream` 3 and a NATS connection, for example from `@nats-io/transport-node`; the server needs JetStream, `nats-server -js`, version 2.11 or later):
+Services that already run NATS use `natsEventTransport` from `@browserlessapi/inferlo/nats` (needs `@nats-io/jetstream` 3 and a NATS connection, for example from `@nats-io/transport-node`; the server needs JetStream, `nats-server -js`, version 2.14 or later):
 
 ```ts
 import { connect } from "@nats-io/transport-node";
@@ -7042,7 +7042,7 @@ Every version range below is tested in CI on its oldest supported and its latest
 | Cloudflare Workers (`export default app`) | Compatibility date 2025-04-01 and later with `nodejs_compat`, tested in workerd through Miniflare 4.20250405.0 (the first Miniflare 4 release) and the latest Miniflare |
 | Deno | 2.9.0 and newer (Deno supports only its newest minor line) |
 | Other runtimes with Web APIs | Work through `app.fetch`; not tested in CI |
-| PostgreSQL | Every major version still supported upstream: 15 and newer (14 reached its end of life on 2026-11-12; 15 is supported until 2027-11-11) |
+| PostgreSQL | Every major version still supported upstream: 15 to 19 (14 reached its end of life on 2026-11-12; 15 is supported until 2027-11-11) |
 | MySQL (`mysql()` from `/mysql`) | MySQL 8.4 (the oldest line still supported upstream; 8.0 ended in April 2026) and newer, with `mysql2` 3.0.0 and newer |
 | SQLite (`sqlite()` from `/sqlite`) | The SQLite built into the runtime: `node:sqlite` on Node.js 22.18 and newer, Bun 1.3.0 and newer and Deno 2.9.0 and newer |
 | pgvector (`t.vector(n)` fields and vector search) | 0.5.0 and newer |
@@ -7071,7 +7071,7 @@ Every version range below is tested in CI on its oldest supported and its latest
 | Apollo Server (`/graphql`: `graphqlSchema` with `graphqlContext`) | `@apollo/server` 5.0.0 and newer, with `graphql` 16 |
 | Mastra (`/mastra`: `toMastraModel`, `toMastraTools`) | `@mastra/core` 1.0.0 and newer |
 | Zod, ArkType and Valibot schemas in the AI module (`ai.generate({ output })`, `tool()` input) | zod 4.2 and later, arktype 2.1.28 and later, `@valibot/to-json-schema` 1.5 and later |
-| NATS JetStream events (`/nats`: `natsEventTransport`) | nats-server 2.11 and newer with JetStream, `@nats-io/jetstream` 3.0.0 and newer |
+| NATS JetStream events (`/nats`: `natsEventTransport`) | nats-server 2.14 and newer with JetStream, `@nats-io/jetstream` 3.0.0 and newer |
 | RabbitMQ events (`/rabbitmq`: `rabbitmqEventTransport`) | RabbitMQ 4.3 and newer, `amqplib` 0.10.9 and newer |
 | Kafka events (`/kafka`: `kafkaEventTransport`) | Apache Kafka 4.1 and newer, `@confluentinc/kafka-javascript` 1.0.0 and newer (on Node.js; on Node.js 24 and later, a client release with prebuilt binaries for it) |
 | BullMQ job queue (`/bullmq`: `bullmqJobStore`) | `bullmq` 5.0.0 and newer, on Redis 6.2 and newer |

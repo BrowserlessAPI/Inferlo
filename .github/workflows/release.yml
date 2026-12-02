@@ -30,8 +30,10 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      # setup-node v6, not v7: v7 no longer exports a placeholder NODE_AUTH_TOKEN, which `npm ci` below
+      # needs next to the registry-url .npmrc; the real token is only given to the publish steps.
+      - uses: actions/setup-node@v6
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"

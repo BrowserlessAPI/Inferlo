@@ -156,7 +156,7 @@ Keys, trimming and the details of the Redis transport are in [Redis, "Events"](r
 
 ### NATS JetStream
 
-Services that already run NATS use `natsEventTransport` from `@browserlessapi/inferlo/nats` (needs `@nats-io/jetstream` 3 and a NATS connection, for example from `@nats-io/transport-node`; the server needs JetStream, `nats-server -js`, version 2.11 or later):
+Services that already run NATS use `natsEventTransport` from `@browserlessapi/inferlo/nats` (needs `@nats-io/jetstream` 3 and a NATS connection, for example from `@nats-io/transport-node`; the server needs JetStream, `nats-server -js`, version 2.14 or later):
 
 ```ts
 import { connect } from "@nats-io/transport-node";

@@ -26,7 +26,7 @@ jobs:
         node: ["22.18", "22", "24", "26", "current"]
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: inferlo_test
@@ -42,8 +42,8 @@ jobs:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
       INFERLO_TEST_REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -65,9 +65,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every supported major version: 15 is the oldest still supported upstream
-        # (end of life 2027-11-11; 14 ended 2026-11-12), latest = newest release.
-        postgres: ["15", "16", "17", "18", "latest"]
+        # Every supported major version: 15 is the oldest still supported upstream (end of life
+        # 2027-11-11; 14 ended 2026-11-12), 19 is the newest major (2026-11-19), latest = newest release.
+        postgres: ["15", "16", "17", "18", "19", "latest"]
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -80,8 +80,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -100,11 +100,14 @@ jobs:
       fail-fast: false
       matrix:
         # 8.4 = oldest MySQL still supported upstream (the 8.4 LTS line; 8.0 ended in April 2026),
-        # latest = newest release. mysql2 3.0.0 = first 3.x release (mysql2 has one release line).
+        # 9.7 = the newer LTS line, latest = newest release. mysql2 3.0.0 = first 3.x release
+        # (mysql2 has one release line).
         include:
           - mysql: "8.4"
             mysql2: "3.0.0"
           - mysql: "8.4"
+            mysql2: "latest"
+          - mysql: "9.7"
             mysql2: "latest"
           - mysql: "latest"
             mysql2: "latest"
@@ -120,8 +123,8 @@ jobs:
     env:
       INFERLO_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -151,8 +154,8 @@ jobs:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
       INFERLO_TEST_PGVECTOR: "1"
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -201,8 +204,8 @@ jobs:
     env:
       INFERLO_TEST_REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -240,8 +243,8 @@ jobs:
     env:
       INFERLO_TEST_REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -281,8 +284,8 @@ jobs:
     env:
       INFERLO_TEST_REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -306,8 +309,8 @@ jobs:
     # Jobs take under 10 minutes; a stalled runner fails here instead of hanging for 6 hours.
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -324,11 +327,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 5.9 = oldest supported (erasableSyntaxOnly and rewriteRelativeImportExtensions), latest = newest.
-        typescript: ["5.9", "latest"]
+        # 5.9 = oldest supported (erasableSyntaxOnly and rewriteRelativeImportExtensions), 6.0 = the last
+        # JavaScript-based line, latest = newest (7, the native compiler).
+        typescript: ["5.9", "6.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -351,8 +355,8 @@ jobs:
         # 4.0.0 = oldest supported (@browserlessapi/inferlo/hono), latest = newest release.
         hono: ["4.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -376,8 +380,8 @@ jobs:
         # latest = newest release (Express 5).
         express: ["4", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -400,8 +404,8 @@ jobs:
         # 5.0.0 = oldest supported (Fastify 4 reached end of life on 2025-06-30), latest = newest release.
         fastify: ["5.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -425,8 +429,8 @@ jobs:
         # TypeScript types; hapi 20 no longer gets updates), latest = newest release.
         hapi: ["21.1.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -450,8 +454,8 @@ jobs:
         # first release with HTTP streams), latest = newest release.
         azure: ["4.3.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -475,8 +479,8 @@ jobs:
         # gets no more releases), latest = newest Miniflare with the newest workerd.
         miniflare: ["4.20250405.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -499,8 +503,8 @@ jobs:
         # 4.0.0 = oldest supported (Functions Framework 3 has had no release since March 2025), latest = newest release.
         framework: ["4.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -525,8 +529,8 @@ jobs:
         elysia: ["1.0.0", "latest"]
         runtime: ["node", "bun"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -564,8 +568,8 @@ jobs:
         # 11.0.0 = oldest supported (oldest NestJS major with security support), latest = newest release.
         nestjs: ["11.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -588,8 +592,8 @@ jobs:
         # 11.0.0 = oldest supported (tRPC 10 is no longer maintained), latest = newest release.
         trpc: ["11.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -612,8 +616,8 @@ jobs:
         # 8.0.1 = oldest supported (8.0.0 cannot be imported as native ES modules on Node.js), latest = newest release.
         tsed: ["8.0.1", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -642,8 +646,8 @@ jobs:
         # 6.2.0 = oldest supported (first stable AdonisJS 6 release, still maintained), latest = newest release (7).
         adonisjs: ["6.2.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           # AdonisJS 7 needs Node.js 24.
           node-version: "24"
@@ -674,8 +678,8 @@ jobs:
           - { ai: "latest", provider: "2" }
           - { ai: "latest", provider: "latest" }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -699,8 +703,8 @@ jobs:
         # latest = newest release (1.x, LangChain's long-term support line).
         langchain: ["0.3", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -724,8 +728,8 @@ jobs:
         # every current LlamaIndex.TS package uses), latest = newest release. The tests run LlamaIndex's LLMAgent.
         llamaindex: ["0.6.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -749,8 +753,8 @@ jobs:
         # release; 0.20.0, October 2026, starts the minor line before the current one), latest = newest release.
         agents: ["0.20.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -777,8 +781,8 @@ jobs:
         # 16 = oldest supported (newest 16.x: graphql-js 16 still gets releases next to 17), latest = newest release.
         graphql: ["16", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -808,8 +812,8 @@ jobs:
           - { yoga: "5", graphql: "16" }
           - { yoga: "latest", graphql: "latest" }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -837,8 +841,8 @@ jobs:
         # 2026-01-26), latest = newest release. Apollo Server 5 needs graphql 16, so both run with the newest 16.x.
         apollo: ["5.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -866,8 +870,8 @@ jobs:
         # support releases and 0.x gets no more releases), latest = newest release.
         mastra: ["1.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -897,8 +901,8 @@ jobs:
           - { name: oldest, packages: "zod@4.2.0 arktype@2.1.28 valibot@1.2.0 @valibot/to-json-schema@1.5.0" }
           - { name: latest, packages: "zod@latest arktype@latest valibot@latest @valibot/to-json-schema@latest" }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -920,15 +924,16 @@ jobs:
       fail-fast: false
       matrix:
         versions:
-          # nats-server 2.11 = oldest line still getting releases (2.10 ended with 2.10.29), with the first
+          # nats-server 2.14 = oldest line still getting releases (NATS patches its two newest lines, 2.15 and
+          # 2.14; 2.12 ended with 2.12.15 and 2.13 was never released), with the first
           # @nats-io/jetstream and @nats-io/transport-node 3 releases; latest = newest server and clients.
-          - { server: "2.11", client: "3.0.0" }
+          - { server: "2.14", client: "3.0.0" }
           - { server: "latest", client: "latest" }
     env:
       INFERLO_TEST_NATS_URL: nats://localhost:4222
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -967,8 +972,8 @@ jobs:
     env:
       INFERLO_TEST_RABBITMQ_URL: amqp://localhost:5672
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1011,8 +1016,8 @@ jobs:
     env:
       INFERLO_TEST_KAFKA_BROKERS: localhost:9092
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.versions.node }}
           cache: npm
@@ -1062,8 +1067,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1103,8 +1108,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1150,8 +1155,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1192,8 +1197,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1233,8 +1238,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1274,8 +1279,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1315,8 +1320,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1356,8 +1361,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1397,8 +1402,8 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1423,8 +1428,8 @@ jobs:
         # October 2025, starts that line), latest = newest release.
         authjs: ["0.41.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1448,8 +1453,8 @@ jobs:
         # release line), latest = newest release. Express 4 and 5 are covered by the Express jobs.
         passport: ["0.6.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1472,8 +1477,8 @@ jobs:
         # 9.14.0 = oldest supported (newest 9.x, which Fastify 5 still accepts next to pino 10), latest = newest release.
         pino: ["9.14.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1497,8 +1502,8 @@ jobs:
         # release in April 2026), latest = newest release.
         sentry: ["9.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1522,8 +1527,8 @@ jobs:
         # 3.18.0, September 2025, starts the minor line before the current one), latest = newest release.
         winston: ["3.18.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1547,8 +1552,8 @@ jobs:
         # major), latest = newest release. oidc-provider is the certified OpenID Connect server the sign-in is tested against.
         oidc: ["9.0.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1572,8 +1577,8 @@ jobs:
         # latest = newest release (Koa 3).
         koa: ["2", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1597,8 +1602,8 @@ jobs:
         # latest = newest release (16). The tests use Next.js's own NextRequest.
         next: ["15", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1622,8 +1627,8 @@ jobs:
         # tested), latest = newest release (h3 2, Nitro 3).
         h3: ["1", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1648,8 +1653,8 @@ jobs:
         # --legacy-peer-deps; the tests use SvelteKit's own types and request events.
         sveltekit: ["2", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1673,8 +1678,8 @@ jobs:
         # latest = newest release. The tests render the endpoints with Astro's own container (astro/container).
         astro: ["5", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1698,8 +1703,8 @@ jobs:
         # latest = newest release (8). The tests run React Router's own data router (createStaticHandler).
         react_router: ["7", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1724,8 +1729,8 @@ jobs:
         # TanStack Start's own request handler (createStartHandler).
         tanstack_start: ["1.132.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1749,8 +1754,8 @@ jobs:
         # latest = newest release.
         otel: ["1.3.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1774,8 +1779,8 @@ jobs:
         # latest = newest release. The tests run Encore's own raw request and response classes from encore.dev.
         encore: ["1.51.0", "latest"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -1810,7 +1815,7 @@ jobs:
     env:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-bun
         with:
           bun-version: ${{ matrix.bun }}
@@ -1848,8 +1853,8 @@ jobs:
       INFERLO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/inferlo_test
       INFERLO_TEST_REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
