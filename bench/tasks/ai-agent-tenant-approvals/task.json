@@ -1,0 +1,4 @@
+{
+  "title": "Approval routes for durable agent runs, per organisation",
+  "prompt": "src/lib/refund-agent.ts has `refunds`, an Inferlo durable agent whose refundOrder calls wait for a person's approval. Users belong to an organisation (their tenantId). Create src/routes/approvals.ts with two routes for users with the \"admin\" role only: GET /approvals returns an array of the ids of the agent runs of the signed-in user's organisation that wait for a decision, and POST /approvals/:id with the body { approve: boolean, note?: string (at most 2000 characters) } records the decision and returns { id, status } of the run. Runs of other organisations must never be listed or decided (answer 404 for them). Register the routes and the agent in src/app.ts."
+}

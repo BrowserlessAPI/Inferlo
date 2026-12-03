@@ -57,7 +57,7 @@ describe("inferlo new", () => {
 
     // Load the project against this repository's source and create its tables in the default file.
     const dir = path.join(root, "lite-app");
-    for (const file of ["src/app.ts", "src/config.ts", "src/models.ts", "src/routes/notes.ts"]) {
+    for (const file of ["src/app.ts", "src/config.ts", "src/models.ts", "src/agents.ts", "src/routes/notes.ts", "src/routes/reviews.ts"]) {
       const full = path.join(dir, file);
       const text = readFileSync(full, "utf8")
         .replaceAll('"@browserlessapi/inferlo/sqlite"', JSON.stringify(path.join(repo, "src", "db", "sqlite.ts")))
@@ -69,6 +69,7 @@ describe("inferlo new", () => {
     try {
       const { app } = await import(pathToFileURL(path.join(dir, "src", "app.ts")).href);
       assert.equal(app.describe().database, "sqlite");
+      assert.deepEqual(app.describe().agents.map((a: { name: string }) => a.name), ["review-note"]);
       assert.ok((await app.db.$sync()).length > 0);
       const user = await app.db.users.insert({ email: "a@example.com", name: "A" });
       assert.equal((await app.db.users.find(user.id)).email, "a@example.com");

@@ -193,9 +193,12 @@ src/
   config.ts        settings: every environment variable, validated at startup
   models.ts        every model and the models array
   routes/notes.ts  routes for one feature
-  app.ts           createApp({ models, routes, db, auth, ai })
-  server.ts        starts the HTTP server
+  routes/reviews.ts  start a durable agent run and read its result
+  agents.ts        durable agents (see docs/agents.md)
+  app.ts           createApp({ models, routes, agents, db, auth, ai })
+  server.ts        starts the HTTP server and runs background jobs and agent runs
 test/notes.test.ts
+test/reviews.test.ts
 AGENTS.md          rules for AI coding agents
 ```
 

@@ -1,15 +1,19 @@
 import { anthropic, bearer, createApp, hashToken, memory, openai } from "@browserlessapi/inferlo";
 import { postgres } from "@browserlessapi/inferlo/postgres";
+import * as agents from "./agents.ts";
 import { settings } from "./config.ts";
 import { models } from "./models.ts";
 import * as notes from "./routes/notes.ts";
+import * as reviews from "./routes/reviews.ts";
 
 export const app = createApp({
   name: "{{name}}",
   version: "0.1.0",
   models,
   // inferlo:routes
-  routes: [notes],
+  routes: [notes, reviews],
+  // Durable agents (src/agents.ts): AI runs in the background, resumed from their last step after a restart.
+  agents: [agents],
   // GET /health (liveness) and GET /ready (readiness: database and AI configuration).
   health: true,
   // Config secrets never appear in logs (provider keys, tokens and passwords in URLs are hidden too).
