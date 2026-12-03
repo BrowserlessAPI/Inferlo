@@ -16,7 +16,7 @@ export type { AISdkModelOptions, AISdkTool } from "./ai-sdk-model.ts";
 export type { AISdkProvider, AISdkLanguageModel, AISdkEmbeddingModel, AISdkOptions } from "./ai-sdk.ts";
 export { uiChatBody, fromUIMessages } from "./ui.ts";
 export type { UIChatMessage } from "./ui.ts";
-export type { ToolDef, FunctionToolOptions, ToolContext } from "./tool.ts";
+export type { ToolDef, FunctionToolOptions, ToolContext, ToolDecision } from "./tool.ts";
 export type { StandardSchema } from "./standard-schema.ts";
 export { openai, openaiCompatible, anthropic, gemini, mistral, azureOpenAI, vertexAI, ollama, mockProvider, ProviderError } from "./providers.ts";
 export { bedrock } from "./bedrock.ts";

@@ -53,7 +53,7 @@ export type { AwsCredentials, BedrockOptions } from "./ai/bedrock.ts";
 export { toAISdkModel, toAISdkTools, InferloAISdkModel } from "./ai/ai-sdk-model.ts";
 export type { AISdkModelOptions, AISdkTool } from "./ai/ai-sdk-model.ts";
 export type { AISdkProvider, AISdkLanguageModel, AISdkEmbeddingModel, AISdkOptions } from "./ai/ai-sdk.ts";
-export type { ToolDef, FunctionToolOptions, ToolContext } from "./ai/tool.ts";
+export type { ToolDef, FunctionToolOptions, ToolContext, ToolDecision } from "./ai/tool.ts";
 export type { StandardSchema } from "./ai/standard-schema.ts";
 export type {
   AI,
@@ -88,7 +88,7 @@ export type { RateLimit, RateLimitConfig } from "./rate-limit.ts";
 export type { RedisClient } from "./redis.ts";
 export { job, isJob, retryDelayMs } from "./jobs.ts";
 export { cron, isCron } from "./cron.ts";
-export { agent, isAgent } from "./agents.ts";
+export { agent, isAgent, pause } from "./agents.ts";
 export type { AgentApproval, AgentDef, AgentInput, AgentOptions, AgentRun, AgentRunStatus, AgentSource, AgentStep, AgentToolCall, AgentUsage, Agents, AppAgents, ResumeOptions, StartOptions } from "./agents.ts";
 export { event, isEvent, on } from "./events.ts";
 export type { AppEvents, EventDef, EventMessage, EventOptions, EventPayload, Events, EventsConfig, EventTransport, OnDef, PublishedEvent, PublishOptions } from "./events.ts";

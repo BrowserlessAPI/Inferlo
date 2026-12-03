@@ -1,0 +1,4 @@
+{
+  "title": "Durable agent tool that pauses large transfers for a person",
+  "prompt": "Create src/lib/transfers.ts. Export an Inferlo AI function tool `transfer` (name \"transfer\", input { amount: number }) for use in a durable agent. Transfers of 1000 or less return { transferred: amount } at once. A transfer over 1000 must stop the agent run until a person decides, with a reason that mentions the amount; once the person decides, an approved transfer returns { transferred: amount } and a refused one returns { transferred: 0, note } with the person's note (or null). Export `payouts`, an Inferlo durable agent named \"payouts\" on the \"smart\" model alias with that tool and input { amount: number }. Also export `async function approve(app, runId: string)` that approves what a waiting run of the agent stopped for."
+}

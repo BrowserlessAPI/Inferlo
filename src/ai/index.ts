@@ -23,7 +23,7 @@ import { ProviderError, imageData, type Image, type Message, type Provider, type
 export * from "./providers.ts";
 export type { Guardrails, PiiKind } from "./guardrails.ts";
 export { tool, isTool, ToolBuilder } from "./tool.ts";
-export type { ToolDef, FunctionToolOptions, ToolContext } from "./tool.ts";
+export type { ToolDef, FunctionToolOptions, ToolContext, ToolDecision } from "./tool.ts";
 export { uiChatBody, fromUIMessages, type UIChatMessage } from "./ui.ts";
 
 export interface Pricing {

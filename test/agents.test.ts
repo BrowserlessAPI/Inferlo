@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, test } from "node:test";
 import { createClient } from "redis";
-import { agent, createApp, httpError, InferloError, isAgent, mockProvider, route, t, tool, type AgentInput, type JobStore } from "../src/index.ts";
+import { agent, createApp, httpError, InferloError, isAgent, mockProvider, pause, route, t, tool, type AgentInput, type JobStore } from "../src/index.ts";
 import { postgres } from "../src/db/postgres.ts";
 import { memoryJobStore } from "../src/jobs.ts";
 import { readJson } from "../src/testing.ts";
@@ -324,6 +324,131 @@ describe("agent approval", () => {
     await after.jobs.runDue();
     assert.equal((await after.agents.get(id))!.status, "done");
     assert.equal(refunds, 1);
+  });
+});
+
+/** A transfer tool that asks a person before moving more than 1000, and is told the decision when it runs again. */
+const transfers: { amount: number; decision?: { approve: boolean; note?: string } }[] = [];
+const transfer = tool("transfer", { description: "Move money", input: t.object({ amount: t.number() }) }).handle(({ input, decision }) => {
+  transfers.push({ amount: input.amount, ...(decision ? { decision } : {}) });
+  if (input.amount > 1000 && !decision) pause(`Transfer of ${input.amount} needs a second person.`);
+  if (decision && !decision.approve) return { transferred: false, reason: decision.note ?? "refused" };
+  return { transferred: input.amount };
+});
+const treasurer = agent("treasurer", { model: "smart", tools: [lookup, transfer], input: t.object({ amount: t.number() }) });
+const transferModel = () =>
+  mockProvider({
+    respond: (r) => {
+      const results = r.messages.filter((m) => m.role === "tool");
+      if (results.length) return `Result: ${results.map((m) => m.content).join(" | ")}`;
+      const { amount } = JSON.parse(r.messages.find((m) => m.role === "user")!.content) as { amount: number };
+      return { toolCalls: [{ name: "lookup", input: { orderId: "T" } }, { name: "transfer", input: { amount } }] };
+    },
+  });
+const transferApp = (provider: ReturnType<typeof mockProvider>, store?: JobStore) =>
+  createApp({ ai: { providers: { mock: provider }, models: { smart: "mock:m" } }, agents: [treasurer], jobQueue: store ? { store } : undefined, logger: quiet });
+
+describe("pause() in agent tools", () => {
+  test("pause(reason) stops the run as waiting; on approval the tool runs again and is told the decision", async () => {
+    transfers.length = 0;
+    ran.lookup = 0;
+    const provider = transferModel();
+    const app = transferApp(provider);
+    const { id } = await app.agents.start(treasurer, { amount: 5000 });
+    assert.deepEqual(await app.jobs.runDue(), { done: 1, retried: 0, failed: 0 });
+    const waiting = (await app.agents.get(id))!;
+    assert.equal(waiting.status, "waiting");
+    assert.deepEqual(waiting.approval, { toolCallId: waiting.approval!.toolCallId, name: "transfer", input: { amount: 5000 }, reason: "Transfer of 5000 needs a second person." });
+    assert.equal(waiting.attempts, 1);
+    assert.equal(waiting.error, undefined, "a pause is not a failure");
+    assert.deepEqual(waiting.steps[0]!.toolCalls.map((c) => c.name), ["lookup"], "the paused call has no result yet");
+    assert.deepEqual((await app.agents.waiting()).map((r) => r.id), [id]);
+    assert.deepEqual(await app.jobs.runDue({ now: new Date(Date.now() + 86_400_000) }), { done: 0, retried: 0, failed: 0 });
+
+    await app.agents.resume(id, { approve: true, note: "Checked by Ana." });
+    await app.jobs.runDue();
+    const run = (await app.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.deepEqual(transfers, [{ amount: 5000 }, { amount: 5000, decision: { approve: true, note: "Checked by Ana." } }]);
+    assert.equal(ran.lookup, 1, "finished tools do not run again");
+    assert.equal(provider.calls.length, 2);
+    assert.equal(run.output, 'Result: {"orderId":"T","status":"shipped"} | {"transferred":5000}');
+    await assert.rejects(app.agents.resume(id, { approve: true }), (e: unknown) => e instanceof InferloError && e.code === "IL5050");
+  });
+
+  test("on refusal the tool still runs again, told the decision, and decides what the model gets", async () => {
+    transfers.length = 0;
+    const app = transferApp(transferModel());
+    const { id } = await app.agents.start(treasurer, { amount: 2000 });
+    await app.jobs.runDue();
+    await app.agents.resume(id, { approve: false, note: "Over the daily limit." });
+    await app.jobs.runDue();
+    const run = (await app.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.deepEqual(transfers.at(-1), { amount: 2000, decision: { approve: false, note: "Over the daily limit." } });
+    const call = run.steps[0]!.toolCalls[1]!;
+    assert.deepEqual([call.name, call.status, call.output], ["transfer", 200, { transferred: false, reason: "Over the daily limit." }]);
+  });
+
+  test("a tool that does not pause runs once and never sees a decision", async () => {
+    transfers.length = 0;
+    const app = transferApp(transferModel());
+    const { id } = await app.agents.start(treasurer, { amount: 10 });
+    await app.jobs.runDue();
+    assert.equal((await app.agents.get(id))!.status, "done");
+    assert.deepEqual(transfers, [{ amount: 10 }]);
+  });
+
+  test("a paused run survives a restart and is resumed from another instance", async () => {
+    transfers.length = 0;
+    const store = memoryJobStore();
+    const before = transferApp(transferModel(), store);
+    const { id } = await before.agents.start(treasurer, { amount: 3000 });
+    await before.jobs.runDue();
+    const after = transferApp(transferModel(), store);
+    const [waiting] = await after.agents.waiting();
+    assert.equal(waiting!.approval!.reason, "Transfer of 3000 needs a second person.");
+    await after.agents.resume(id, { approve: true });
+    await after.jobs.runDue();
+    assert.equal((await after.agents.get(id))!.status, "done");
+    assert.deepEqual(transfers.at(-1), { amount: 3000, decision: { approve: true } });
+  });
+
+  test("an approval tool is told the approval; when it pauses too, the refusal of its pause goes to the tool, not to the model as not_approved", async () => {
+    const seen: unknown[] = [];
+    const wire = tool("transfer", { description: "Move money", input: t.object({ amount: t.number() }) }).handle(({ decision }) => {
+      seen.push(decision);
+      if (decision?.note !== "second") pause("A second person must check the account.");
+      return decision!.approve ? { transferred: true } : { transferred: false };
+    });
+    const careful = agent("careful", { model: "smart", tools: [lookup, wire], approval: [wire], input: t.object({ amount: t.number() }) });
+    const app = createApp({ ai: { providers: { mock: transferModel() }, models: { smart: "mock:m" } }, agents: [careful], logger: quiet });
+    const { id } = await app.agents.start(careful, { amount: 4000 });
+    await app.jobs.runDue();
+    assert.equal((await app.agents.get(id))!.approval!.reason, undefined, "first the approval the agent asks for");
+    assert.deepEqual(seen, [], "an approval tool does not run before the approval");
+    await app.agents.resume(id, { approve: true, note: "first" });
+    await app.jobs.runDue();
+    const paused = (await app.agents.get(id))!;
+    assert.equal(paused.status, "waiting");
+    assert.equal(paused.approval!.reason, "A second person must check the account.");
+    await app.agents.resume(id, { approve: false, note: "second" });
+    await app.jobs.runDue();
+    const run = (await app.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.deepEqual(seen, [{ approve: true, note: "first" }, { approve: false, note: "second" }]);
+    const call = run.steps[0]!.toolCalls[1]!;
+    assert.deepEqual([call.status, call.output], [200, { transferred: false }]);
+  });
+
+  test("pause() outside an agent raises IL5051; an invalid reason raises IL5052", async () => {
+    assert.throws(() => pause(""), (e: unknown) => e instanceof InferloError && e.code === "IL5052");
+    assert.throws(() => pause("x".repeat(2001)), (e: unknown) => e instanceof InferloError && e.code === "IL5052");
+    const app = createApp({
+      ai: { providers: { mock: mockProvider({ respond: (r) => (r.messages.some((m) => m.role === "tool") ? "ok" : { toolCalls: [{ name: "transfer", input: { amount: 5000 } }] }) }) }, models: { smart: "mock:m" } },
+      logger: quiet,
+    });
+    await assert.rejects(app.ai.generate({ model: "smart", prompt: "Move 5000", tools: [transfer] }), (e: unknown) => e instanceof InferloError && e.code === "IL5051" && /only in tools of a durable agent/.test(e.message));
   });
 });
 

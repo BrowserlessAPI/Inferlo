@@ -29,6 +29,18 @@ export interface ToolContext<Input> {
   input: Input;
   /** The ai.generate call's signal, if it had one. */
   signal?: AbortSignal;
+  /**
+   * In a durable agent's tool only: a person's decision on this call, when the call stopped for one (pause(reason) in
+   * the tool, or the agent's approval option) and was resumed with app.agents.resume(id, { approve, note }).
+   * Undefined on a call's first run and outside agents.
+   */
+  decision?: ToolDecision;
+}
+
+/** A person's decision on a tool call of a durable agent (ToolContext.decision). */
+export interface ToolDecision {
+  approve: boolean;
+  note?: string;
 }
 
 /** A tool made with tool(name, options).handle(fn). */
@@ -115,10 +127,10 @@ export function functionToolSpec(def: ToolDef): ToolSpec {
  * (httpError, notFound, forbidden) become failed tool results for the model; other errors are rethrown.
  * Internal.
  */
-export async function runFunctionTool(def: ToolDef, input: unknown, signal: AbortSignal | undefined): Promise<{ status: number; output: unknown; text: string }> {
+export async function runFunctionTool(def: ToolDef, input: unknown, signal: AbortSignal | undefined, decision?: ToolDecision): Promise<{ status: number; output: unknown; text: string }> {
   try {
     const value = await validateOrThrow(adapterFor(def), input, "tool input");
-    const output = await def.handler({ input: value, ...(signal ? { signal } : {}) });
+    const output = await def.handler({ input: value, ...(signal ? { signal } : {}), ...(decision ? { decision } : {}) });
     if (typeof output === "string") return { status: 200, output, text: output };
     const text = JSON.stringify(output ?? null);
     return { status: 200, output: output ?? null, text };

@@ -371,6 +371,27 @@ export const decide = route
 - `app.agents.waiting({ limit })` lists the waiting runs, longest waiting first (default 100, at most 1000).
 - Waiting runs are stored like every other step, so they survive restarts and deploys, and they are never claimed by a worker until resumed. In `app.jobs.runDue()`, an attempt that stops to wait counts as `done`. `inferlo describe` lists each agent's `approval` tools.
 
+### Pausing from a tool
+
+When only some calls of a tool need a person (a transfer above a limit, a refund for a customer flagged for fraud), the tool decides: `pause(reason)` stops the run as `"waiting"` with the reason stored, and after `app.agents.resume(id, { approve, note })` the tool runs again with the same input and the decision in `decision`:
+
+```ts
+import { pause, t, tool } from "@browserlessapi/inferlo";
+
+export const transfer = tool("transfer", { description: "Move money between accounts", input: t.object({ amount: t.number(), to: t.string() }) }).handle(
+  async ({ input, decision }) => {
+    if (input.amount > 1000 && !decision) pause(`Transfer of ${input.amount} EUR to ${input.to} needs a second person.`);
+    if (decision && !decision.approve) return { transferred: false, reason: decision.note ?? "Refused." };
+    return moveMoney(input);
+  },
+);
+```
+
+- `run.approval` is `{ toolCallId, name, input, reason }` while the run waits, and `app.agents.waiting()` lists it with the runs that wait for `approval` tools. Resuming works the same way (IL5048, IL5049 and IL5050 included).
+- `decision` is `{ approve, note }`, the person's decision. It is undefined on a call's first run, so a tool that does not pause runs once as usual. Unlike an `approval` tool, a refused pause is not answered for the tool: the tool runs again and returns what the model should get. A tool may pause again on that run (a second check); each pause is decided once.
+- An `approval` tool gets its approval as `decision` too, and a refusal of a pause it makes goes to the tool, not to the model as `not_approved`.
+- Call `pause()` before the tool changes anything: the tool's next run starts from the beginning. `pause()` works only in tools of a durable agent; in `ai.generate` and the framework integrations it raises IL5051 (the call fails), and a reason that is empty or longer than 2000 characters raises IL5052.
+
 ### Testing agents
 
 In tests, run agents with `app.jobs.runDue()` and a `mockProvider` that answers from the conversation:

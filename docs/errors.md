@@ -324,6 +324,12 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL5050
 **Agent run is not waiting for approval (409).** `app.agents.resume()` only continues runs with status `"waiting"`, and each tool call that needs approval is decided once. List the runs that wait with `app.agents.waiting()`. See [Human approval](ai.md#human-approval).
 
+### IL5051
+**pause() outside a durable agent.** A tool called `pause(reason)`, but it was not run by a durable agent: `ai.generate`, `ai.stream` and the framework integrations run tools within one call and cannot wait for a person, so the call fails. Use `pause()` only in tools of an `agent(name, { tools })` started with `ctx.agents.start()`, or check the condition in the route before calling the model. See [Pausing from a tool](ai.md#pausing-from-a-tool).
+
+### IL5052
+**Invalid pause reason.** `pause(reason)` needs a reason of 1 to 2000 characters that says what the person must decide: `pause("Transfers over 1000 EUR need a second person.")`. See [Pausing from a tool](ai.md#pausing-from-a-tool).
+
 ## App configuration (6xxx)
 
 ### IL6001

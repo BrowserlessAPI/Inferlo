@@ -19,7 +19,7 @@
  */
 import { callModel, type AI } from "./ai/index.ts";
 import type { Message, ToolCall } from "./ai/providers.ts";
-import { functionToolSpec, isTool, runFunctionTool, type ToolDef } from "./ai/tool.ts";
+import { functionToolSpec, isTool, runFunctionTool, type ToolDecision, type ToolDef } from "./ai/tool.ts";
 import { InferloError } from "./errors.ts";
 import { AGENT_JOB_PREFIX, failWithoutRetry, JOB_WAITS, type EnqueueOptions, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
 import { t, ValidationError, type AnySchema, type InferInput } from "./schema.ts";
@@ -132,6 +132,8 @@ export interface AgentApproval {
   name: string;
   /** The arguments the model chose, as the tool would get them. */
   input: unknown;
+  /** Why the run waits, when the tool called pause(reason). Absent for tools in the agent's approval option. */
+  reason?: string;
 }
 
 /** app.agents.resume(id, decision). */
@@ -169,6 +171,39 @@ export interface AppAgents extends Agents {
 const AGENT_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 const MAX_STEPS = 100;
 const MAX_RETRIES = 25;
+
+const PAUSE = Symbol.for("inferlo.agent.pause");
+
+/**
+ * Stop the durable agent run whose tool calls this until a person decides: the run ends as "waiting" with the reason
+ * stored (run.approval.reason), and app.agents.resume(id, { approve, note }) continues it. The tool then runs again with
+ * the same input and the decision in ctx.decision, so it decides what happens on approval and on refusal:
+ *
+ *   tool("transfer", { description, input }).handle(({ input, decision }) => {
+ *     if (input.amount > 1000 && !decision) pause("Transfers over 1000 need a second person.");
+ *     if (decision && !decision.approve) return { transferred: false, reason: decision.note };
+ *     return moveMoney(input);
+ *   })
+ *
+ * Only in tools of an agent(...): elsewhere (ai.generate, framework integrations) it raises IL5051. Work the tool did
+ * before pause() is done again on its next run, so pause before changing anything.
+ */
+export function pause(reason: string): never {
+  if (typeof reason !== "string" || !reason.trim() || reason.length > 2000) {
+    throw new InferloError("IL5052", "pause(reason) needs a reason of 1 to 2000 characters.", {
+      fix: 'Say what the person must decide: pause("Transfers over 1000 EUR need a second person.").',
+    });
+  }
+  const error = new InferloError("IL5051", "pause() was called in a tool that is not running in a durable agent. pause() works only in tools of a durable agent (agent(name, { tools })).", {
+    fix: "Use the tool in an agent(name, { tools: [...] }) started with ctx.agents.start(), or check the condition in the route before calling ai.generate.",
+  });
+  Object.defineProperty(error, PAUSE, { value: reason });
+  throw error;
+}
+
+function pausedReason(error: unknown): string | undefined {
+  return error instanceof Error ? (error as unknown as Record<symbol, string | undefined>)[PAUSE] : undefined;
+}
 
 /** Define a durable agent: agent("researcher", { model, system, tools, input: t.object({ ... }) }). */
 export function agent<I extends AnySchema>(name: string, options: AgentOptions<I>): AgentDef<InferInput<I>> {
@@ -244,8 +279,8 @@ interface AgentState {
   output?: string;
   /** The call the run waits for a decision on. */
   waiting?: AgentApproval;
-  /** Decisions on approval calls, by tool call id. */
-  decisions?: Record<string, ResumeOptions>;
+  /** Decisions on approval calls and paused calls, by tool call id. paused: the decision was on the tool's own pause(). */
+  decisions?: Record<string, ResumeOptions & { paused?: boolean }>;
 }
 
 interface StoredStep {
@@ -288,9 +323,10 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
     return messages;
   };
 
-  const runCall = async (call: ToolCall, decision: ResumeOptions | undefined): Promise<AgentToolCall & { text: string }> => {
+  const runCall = async (call: ToolCall, decision: (ResumeOptions & { paused?: boolean }) | undefined): Promise<AgentToolCall & { text: string }> => {
     const base = { id: call.id, name: call.name, input: call.input };
-    if (decision && !decision.approve) {
+    // A refused approval call never runs; a refused pause() goes back to the tool, which decides what the model gets.
+    if (decision && !decision.approve && !decision.paused) {
       const output = { error: "not_approved", message: "A person did not approve this tool call.", ...(decision.note ? { note: decision.note } : {}) };
       return { ...base, status: 403, output, isError: true, text: JSON.stringify(output) };
     }
@@ -303,7 +339,8 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
       const text = "Tool arguments must be a JSON object.";
       return { ...base, status: 422, output: text, isError: true, text };
     }
-    const result = await runFunctionTool(tool, call.input, undefined);
+    const told: ToolDecision | undefined = decision ? { approve: decision.approve, ...(decision.note ? { note: decision.note } : {}) } : undefined;
+    const result = await runFunctionTool(tool, call.input, undefined, told);
     return { ...base, status: result.status, output: result.output, isError: result.status >= 400, text: result.text };
   };
 
@@ -327,7 +364,18 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
               await save();
               return JOB_WAITS;
             }
-            last.results.push(await runCall(call, decision));
+            let result: AgentToolCall & { text: string };
+            try {
+              result = await runCall(call, decision);
+            } catch (error) {
+              const reason = pausedReason(error);
+              if (reason === undefined) throw error;
+              // The tool called pause(reason): stop until a person decides, then run the tool again with the decision.
+              state.waiting = { toolCallId: call.id, name: call.name, input: call.input, reason };
+              await save();
+              return JOB_WAITS;
+            }
+            last.results.push(result);
             await save();
           }
           continue;
@@ -429,7 +477,7 @@ export function createAgents(list: readonly AgentDef[], jobDefs: ReadonlyMap<str
         });
       }
       const call = state.waiting;
-      state.decisions = { ...state.decisions, [call.toolCallId]: { approve: d.approve, ...(d.note ? { note: d.note } : {}) } };
+      state.decisions = { ...state.decisions, [call.toolCallId]: { approve: d.approve, ...(d.note ? { note: d.note } : {}), ...(call.reason !== undefined ? { paused: true } : {}) } };
       delete state.waiting;
       await states.setState(record.id, state);
       // Queued to continue now: the next worker poll (or runDue) picks it up, on any instance.
