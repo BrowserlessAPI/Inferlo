@@ -97,7 +97,8 @@ if h[1] == "waiting" then
   redis.call("ZREM", KEYS[2], ARGV[1])
   redis.call("ZREM", due, ARGV[1])
   redis.call("PERSIST", KEYS[1])
-  redis.call("ZADD", KEYS[3], clock, ARGV[1])
+  -- Microseconds, so runs that start waiting in the same millisecond keep their order.
+  redis.call("ZADD", KEYS[3], tonumber(t[1]) * 1000 + tonumber(t[2]) / 1000, ARGV[1])
 elseif h[1] == "pending" then
   redis.call("ZREM", KEYS[2], ARGV[1])
   redis.call("ZADD", due, h[2], ARGV[1])
