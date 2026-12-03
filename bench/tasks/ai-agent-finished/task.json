@@ -1,0 +1,4 @@
+{
+  "title": "React when a durable agent run finishes",
+  "prompt": "Create src/lib/agent-log.ts. Export `finishedRuns`, an array that starts empty. Export a background job named \"record-finished-run\" that runs whenever any Inferlo durable agent run finishes (done or failed) and pushes `{ id, agent, status, output }` of that run onto `finishedRuns`. Export the subscription that connects the job to Inferlo's built-in event for finished agent runs as `subscriptions` (an array), so that passing the module to createApp({ jobs: [agentLog] }) registers everything. Do not poll runs or wrap the agent: use the event Inferlo publishes."
+}

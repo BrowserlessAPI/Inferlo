@@ -209,6 +209,11 @@ export function failWithoutRetry<E extends object>(error: E): E {
   return error;
 }
 
+/** Whether failWithoutRetry marked this error. Internal. */
+export function isFinalError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && finalErrors.has(error);
+}
+
 /** What a job handler returns to end its attempt as "waiting" instead of "done". Internal: used by agents. */
 export const JOB_WAITS: unique symbol = Symbol("inferlo.job.waits");
 const BASE_DELAY_MS = 10_000;

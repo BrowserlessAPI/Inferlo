@@ -48,7 +48,8 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Durable agents part 1c-1: the Redis job store keeps agent steps and waiting runs (tested on Redis 6.2, 7.2 and latest in CI)
 - [x] Durable agents part 1c-2a: the BullMQ job store keeps agent steps and waiting runs (a waiting run is a delayed job that only `resume` moves on), tested on BullMQ 5.0.0 and latest
 - [x] Durable agents part 1c-2b: the MySQL job store keeps agent steps and waiting runs (`state` column, tested on MySQL 8.4, 9.7 and latest in CI)
-- [ ] Durable agents part 1c-2c: an `agent.finished` event, an agents docs page of its own, a `templates/app` example and more benchmark tasks
+- [x] Durable agents part 1c-2c-1: an `agent.finished` event (`agentFinished`, subscribed with `on()`) and an agents docs page of its own (docs/agents.md)
+- [ ] Durable agents part 1c-2c-2: a `templates/app` example (an agent with a route that starts it, a status route and a test) and more benchmark tasks (approval routes, tenant-scoped runs)
 
 ### Enterprise readiness (top priority, alongside integrations)
 

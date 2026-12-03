@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, test } from "node:test";
 import { createClient } from "redis";
-import { agent, createApp, httpError, InferloError, isAgent, mockProvider, pause, route, t, tool, type AgentInput, type JobStore } from "../src/index.ts";
+import { agent, agentFinished, createApp, httpError, InferloError, isAgent, job, mockProvider, on, pause, route, t, tool, type AgentFinished, type AgentInput, type JobStore } from "../src/index.ts";
 import { postgres } from "../src/db/postgres.ts";
 import type { Adapter } from "../src/index.ts";
 import { MYSQL_URL, mysqlAdapter } from "./mysql-adapter.ts";
@@ -452,6 +452,90 @@ describe("pause() in agent tools", () => {
       logger: quiet,
     });
     await assert.rejects(app.ai.generate({ model: "smart", prompt: "Move 5000", tools: [transfer] }), (e: unknown) => e instanceof InferloError && e.code === "IL5051" && /only in tools of a durable agent/.test(e.message));
+  });
+});
+
+describe("agent.finished event", () => {
+  const seen: AgentFinished[] = [];
+  const notify = job("notify-agent-finished", { input: agentFinished.payload }).handle(({ input, tenantId }) => {
+    seen.push({ ...input, ...(tenantId ? { tenant: tenantId } : {}) } as AgentFinished);
+  });
+  const fragile = agent("fragile", { model: "smart", tools: [lookup, save], retries: 1, input: t.object({ question: t.string(), orderId: t.string() }) });
+  const make = (provider: ReturnType<typeof mockProvider>) =>
+    createApp({
+      ai: { providers: { mock: provider }, models: { smart: "mock:big" }, pricing: { "mock:big": { input: 1, output: 2 } } },
+      agents: [support, fragile, refunder],
+      jobs: [on(agentFinished, notify)],
+      logger: quiet,
+    });
+
+  test("a finished run publishes agent.finished once, with its output, usage and who it ran for", async () => {
+    seen.length = 0;
+    ran.lookup = ran.save = 0;
+    saveFailures = 0;
+    const app = make(scripted());
+    assert.deepEqual(app.events.subscriptions.map((s) => [s.event.name, s.job.name]), [["agent.finished", "notify-agent-finished"]]);
+    const { id } = await app.agents.start(support, { question: "Where?", orderId: "E1" }, { for: "user-7" });
+    await app.jobs.runDue();
+    assert.equal(seen.length, 1);
+    const run = (await app.agents.get(id))!;
+    assert.deepEqual(seen[0], { id, agent: "support", status: "done", output: run.output, for: "user-7", usage: run.usage });
+    assertType<Equal<AgentFinished["status"], "done" | "failed">>();
+    // The event id is the run id, so publishing it again (a retry after a crash) queues nothing new.
+    assert.deepEqual((await app.events.publish(agentFinished, seen[0]!, { id })).jobs.length, 1);
+    await app.jobs.runDue();
+    assert.equal(seen.length, 1);
+  });
+
+  test("a run publishes nothing while it is retried or waits for a person, and failed once its last attempt fails", async () => {
+    seen.length = 0;
+    saveFailures = 5;
+    refunds = 0;
+    const app = make(scripted());
+    const { id } = await app.agents.start(fragile, { question: "Where?", orderId: "E2" });
+    assert.deepEqual(await app.jobs.runDue(), { done: 0, retried: 1, failed: 0 });
+    assert.equal(seen.length, 0, "a retried attempt is not the end of the run");
+    assert.deepEqual(await app.jobs.runDue({ now: new Date(Date.now() + 60_000) }), { done: 1, retried: 0, failed: 1 }, "the last attempt fails, then the subscribed job runs");
+    assert.deepEqual(seen, [{ id, agent: "fragile", status: "failed", output: null, error: "note store unavailable", usage: (await app.agents.get(id))!.usage }]);
+
+    const waiting = make(refundModel());
+    const run = await waiting.agents.start(refunder, { orderId: "E3" });
+    await waiting.jobs.runDue();
+    assert.equal((await waiting.agents.get(run.id))!.status, "waiting");
+    assert.equal(seen.length, 1, "a waiting run has not finished");
+    await waiting.agents.resume(run.id, { approve: false });
+    await waiting.jobs.runDue();
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1]!.status, "done");
+    saveFailures = 0;
+  });
+
+  test("a run that stops at its step limit publishes failed with IL5010", async () => {
+    seen.length = 0;
+    const looping = agent("looping", { model: "smart", tools: [lookup], maxSteps: 2, input: t.string() });
+    const app = createApp({
+      ai: { providers: { mock: mockProvider({ respond: () => ({ toolCalls: [{ name: "lookup", input: { orderId: "L" } }] }) }) }, models: { smart: "mock:m" } },
+      agents: [looping],
+      jobs: [on(agentFinished, notify)],
+      logger: quiet,
+    });
+    const { id } = await app.agents.start(looping, "go");
+    assert.deepEqual(await app.jobs.runDue(), { done: 1, retried: 0, failed: 1 });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.id, id);
+    assert.equal(seen[0]!.status, "failed");
+    assert.match(seen[0]!.error!, /still calling tools after 2 steps/);
+  });
+
+  test("the subscribed job runs in the run's tenant", async () => {
+    seen.length = 0;
+    saveFailures = 0;
+    const app = make(scripted());
+    const { id } = await app.agents.start(support, { question: "Where?", orderId: "E4" }, { tenantId: "org-a" });
+    await app.jobs.runDue();
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.id, id);
+    assert.equal((seen[0] as AgentFinished & { tenant?: string }).tenant, "org-a");
   });
 });
 

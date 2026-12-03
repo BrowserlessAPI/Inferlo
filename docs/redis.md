@@ -48,7 +48,7 @@ export const app = createApp({
 
 `createApp({ redis, jobQueue: { store: "redis" } })` keeps background jobs (see [Background jobs](jobs.md)) in Redis, shared by every instance and by `inferlo worker`:
 
-- Each job is a hash (`inferlo:<app name>:jobs:job:<id>`). Pending jobs are in one sorted set per job name (`jobs:due:<name>`), scored by `runAt`, and running jobs in `jobs:running`, scored by the last report from their worker. Durable agent runs keep their steps in the `state` field of their hash, and runs waiting for approval are in `jobs:waiting` and never expire (see [Durable agents](ai.md#durable-agents)).
+- Each job is a hash (`inferlo:<app name>:jobs:job:<id>`). Pending jobs are in one sorted set per job name (`jobs:due:<name>`), scored by `runAt`, and running jobs in `jobs:running`, scored by the last report from their worker. Durable agent runs keep their steps in the `state` field of their hash, and runs waiting for approval are in `jobs:waiting` and never expire (see [Durable agents](agents.md)).
 - Claiming, finishing, retrying and reporting are each one atomic Lua script, so a due job is claimed by exactly one instance however many run `app.jobs.start()` or `inferlo worker`. An instance only claims the jobs it has registered.
 - A running job whose worker has not reported for 5 minutes (it crashed or lost Redis) is claimed again with `lastError` saying the worker stopped, or marked `"failed"` without attempts left. The time comes from the Redis server (`TIME`), so instances with different clocks agree.
 - Pending and running jobs never expire. Finished jobs are kept for 7 days for `app.jobs.get(id)`, then Redis removes them.

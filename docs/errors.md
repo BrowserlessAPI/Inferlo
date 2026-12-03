@@ -307,28 +307,28 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Invalid guardrails.** `guardrails` in `createAI` or `createApp({ ai })` maps aliases (or `"*"` for every call) to `{ maxInputChars, maxTokens, blockedTerms, redact }`: whole numbers of at least 1, a list of words or phrases (1 to 200 characters each), and kinds of personal data from `"email"`, `"phone"`, `"card"`, `"iban"` and `"ip"`. A key that is not an alias is refused, so a typo cannot switch a guardrail off. Also raised for a call whose `maxTokens` is above the guardrail's. See [Guardrails](ai.md#guardrails).
 
 ### IL5045
-**Invalid agent.** `agent(name, { input, model, system, tools, maxSteps, retries, summary })` needs a name of lowercase letters, digits and dashes starting with a letter, and an `input` schema such as `t.object({ question: t.string() })`. `tools` are function tools made with `tool(name, { description, input }).handle(fn)` with unique names (routes cannot be agent tools: a background run has no signed-in user), `maxSteps` is a whole number from 1 to 100 and `retries` from 0 to 25. The message says which option is wrong. See [Durable agents](ai.md#durable-agents).
+**Invalid agent.** `agent(name, { input, model, system, tools, maxSteps, retries, summary })` needs a name of lowercase letters, digits and dashes starting with a letter, and an `input` schema such as `t.object({ question: t.string() })`. `tools` are function tools made with `tool(name, { description, input }).handle(fn)` with unique names (routes cannot be agent tools: a background run has no signed-in user), `maxSteps` is a whole number from 1 to 100 and `retries` from 0 to 25. The message says which option is wrong. See [Durable agents](agents.md).
 
 ### IL5046
-**Unknown agent.** `agents.start(agent, input)` got an agent that is not in `createApp({ agents })`, or two registered agents have the same name. Add the agent (or its module) to `createApp({ agents: [...] })` and give each agent a unique name. See [Durable agents](ai.md#durable-agents).
+**Unknown agent.** `agents.start(agent, input)` got an agent that is not in `createApp({ agents })`, or two registered agents have the same name. Add the agent (or its module) to `createApp({ agents: [...] })` and give each agent a unique name. See [Durable agents](agents.md).
 
 ### IL5047
-**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres or MySQL, `{ store: "redis" }` with `createApp({ redis })`, `bullmqJobStore(queue, worker)` from `@browserlessapi/inferlo/bullmq`, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
+**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres or MySQL, `{ store: "redis" }` with `createApp({ redis })`, `bullmqJobStore(queue, worker)` from `@browserlessapi/inferlo/bullmq`, or the default memory store in development and tests. See [Durable agents](agents.md).
 
 ### IL5048
-**Invalid agent decision (400).** `app.agents.resume(id, decision)` takes `{ approve: true }` to run the tool call a run waits for, or `{ approve: false, note }` to refuse it, with a note of at most 2000 characters. `app.agents.waiting({ limit })` takes a whole number from 1 to 1000. See [Human approval](ai.md#human-approval).
+**Invalid agent decision (400).** `app.agents.resume(id, decision)` takes `{ approve: true }` to run the tool call a run waits for, or `{ approve: false, note }` to refuse it, with a note of at most 2000 characters. `app.agents.waiting({ limit })` takes a whole number from 1 to 1000. See [Human approval](agents.md#human-approval).
 
 ### IL5049
-**Unknown agent run (404).** No agent run has this id: it was never started, it belongs to a plain job, or it was kept by another job store. Pass the id that `ctx.agents.start()` or `app.agents.start()` returned. See [Durable agents](ai.md#durable-agents).
+**Unknown agent run (404).** No agent run has this id: it was never started, it belongs to a plain job, or it was kept by another job store. Pass the id that `ctx.agents.start()` or `app.agents.start()` returned. See [Durable agents](agents.md).
 
 ### IL5050
-**Agent run is not waiting for approval (409).** `app.agents.resume()` only continues runs with status `"waiting"`, and each tool call that needs approval is decided once. List the runs that wait with `app.agents.waiting()`. See [Human approval](ai.md#human-approval).
+**Agent run is not waiting for approval (409).** `app.agents.resume()` only continues runs with status `"waiting"`, and each tool call that needs approval is decided once. List the runs that wait with `app.agents.waiting()`. See [Human approval](agents.md#human-approval).
 
 ### IL5051
-**pause() outside a durable agent.** A tool called `pause(reason)`, but it was not run by a durable agent: `ai.generate`, `ai.stream` and the framework integrations run tools within one call and cannot wait for a person, so the call fails. Use `pause()` only in tools of an `agent(name, { tools })` started with `ctx.agents.start()`, or check the condition in the route before calling the model. See [Pausing from a tool](ai.md#pausing-from-a-tool).
+**pause() outside a durable agent.** A tool called `pause(reason)`, but it was not run by a durable agent: `ai.generate`, `ai.stream` and the framework integrations run tools within one call and cannot wait for a person, so the call fails. Use `pause()` only in tools of an `agent(name, { tools })` started with `ctx.agents.start()`, or check the condition in the route before calling the model. See [Pausing from a tool](agents.md#pausing-from-a-tool).
 
 ### IL5052
-**Invalid pause reason.** `pause(reason)` needs a reason of 1 to 2000 characters that says what the person must decide: `pause("Transfers over 1000 EUR need a second person.")`. See [Pausing from a tool](ai.md#pausing-from-a-tool).
+**Invalid pause reason.** `pause(reason)` needs a reason of 1 to 2000 characters that says what the person must decide: `pause("Transfers over 1000 EUR need a second person.")`. See [Pausing from a tool](agents.md#pausing-from-a-tool).
 
 ## App configuration (6xxx)
 

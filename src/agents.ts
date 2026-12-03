@@ -21,7 +21,8 @@ import { callModel, type AI } from "./ai/index.ts";
 import type { Message, ToolCall } from "./ai/providers.ts";
 import { functionToolSpec, isTool, runFunctionTool, type ToolDecision, type ToolDef } from "./ai/tool.ts";
 import { InferloError } from "./errors.ts";
-import { AGENT_JOB_PREFIX, failWithoutRetry, JOB_WAITS, type EnqueueOptions, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
+import { event } from "./events.ts";
+import { AGENT_JOB_PREFIX, failWithoutRetry, isFinalError, JOB_WAITS, type EnqueueOptions, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
 import { t, ValidationError, type AnySchema, type InferInput } from "./schema.ts";
 
 export interface AgentOptions<I extends AnySchema> {
@@ -89,6 +90,28 @@ export interface AgentUsage {
   /** USD, when pricing is configured for the model. Otherwise 0. */
   cost: number;
 }
+
+/**
+ * Published when an agent run ends: "done" with its output, or "failed" after its last attempt failed (with the
+ * error). Subscribe jobs with on(agentFinished, notifyUser) in createApp({ jobs }); the job's input is the payload
+ * (input: agentFinished.payload). The event id is the run id, so the subscribed jobs are queued once per run, in the
+ * run's tenant.
+ */
+export const agentFinished = event("agent.finished", {
+  payload: t.object({
+    id: t.string(),
+    agent: t.string(),
+    status: t.enum(["done", "failed"]),
+    output: t.string().nullable(),
+    error: t.string().optional(),
+    for: t.string().optional(),
+    usage: t.object({ inputTokens: t.int(), outputTokens: t.int(), cost: t.number() }),
+  }),
+  summary: "An agent run finished (done or failed)",
+});
+
+/** The payload of agent.finished: { id, agent, status, output, error, for, usage }. */
+export type AgentFinished = NonNullable<(typeof agentFinished)["$payload"]>;
 
 /**
  * "pending": queued or waiting for a retry, "running", "waiting" (for a person to approve a tool call, see approval),
@@ -307,6 +330,7 @@ export function checkAgentStore(agents: readonly AgentDef[], store: JobStore, qu
 export function agentJob(def: AgentDef, store: StateStore): JobDef {
   const o = def.options;
   const maxSteps = o.maxSteps ?? 10;
+  const maxAttempts = 1 + (o.retries ?? 3);
   const tools = new Map((o.tools ?? []).map((tool) => [tool.name, tool]));
   const specs = tools.size ? [...tools.values()].map(functionToolSpec) : undefined;
   const needsApproval = new Set((o.approval ?? []).map((tool) => tool.name));
@@ -347,60 +371,86 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
   return {
     kind: "inferlo.job",
     name: AGENT_JOB_PREFIX + def.name,
-    options: { input: t.object({ input: o.input, for: t.string().min(1).max(200).optional() }), retries: o.retries ?? 3, summary: o.summary },
+    options: { input: t.object({ input: o.input, for: t.string().min(1).max(200).optional() }), retries: maxAttempts - 1, summary: o.summary },
     handler: async (ctx) => {
       const { input, for: forId } = ctx.input as { input: unknown; for?: string };
       const state = ((await store.getState(ctx.id)) as AgentState | null) ?? { steps: [] };
       const save = () => store.setState(ctx.id, state);
-      while (true) {
-        const last = state.steps.at(-1);
-        // Tool calls of the last step that have no stored result yet: run them, storing each result as it comes.
-        if (last && last.results.length < last.calls.length) {
-          for (const call of last.calls.slice(last.results.length)) {
-            const decision = state.decisions?.[call.id];
-            if (needsApproval.has(call.name) && !decision) {
-              // Stop until a person decides (app.agents.resume); the job ends as "waiting" and is not claimed again.
-              state.waiting = { toolCallId: call.id, name: call.name, input: call.input };
+      // agent.finished, published with the run id as the event id: a run that is retried after publishing it (its
+      // worker stopped before the run was marked done) queues the subscribed jobs only once.
+      const finished = (status: "done" | "failed", output: string | null, error?: string) =>
+        ctx.events.publish(
+          agentFinished,
+          { id: ctx.id, agent: def.name, status, output, ...(error !== undefined ? { error } : {}), ...(forId ? { for: forId } : {}), usage: usageOf(state) },
+          { id: ctx.id },
+        );
+      try {
+        return await steps();
+      } catch (error) {
+        if (ctx.attempt >= maxAttempts || isFinalError(error)) {
+          // The run fails for good. A failure to publish must not hide why the run failed, so it is not thrown.
+          await finished("failed", null, error instanceof Error ? error.message : String(error)).catch(() => {});
+        }
+        throw error;
+      }
+
+      async function steps(): Promise<typeof JOB_WAITS | undefined> {
+        while (true) {
+          const last = state.steps.at(-1);
+          // Tool calls of the last step that have no stored result yet: run them, storing each result as it comes.
+          if (last && last.results.length < last.calls.length) {
+            for (const call of last.calls.slice(last.results.length)) {
+              const decision = state.decisions?.[call.id];
+              if (needsApproval.has(call.name) && !decision) {
+                // Stop until a person decides (app.agents.resume); the job ends as "waiting" and is not claimed again.
+                state.waiting = { toolCallId: call.id, name: call.name, input: call.input };
+                await save();
+                return JOB_WAITS;
+              }
+              let result: AgentToolCall & { text: string };
+              try {
+                result = await runCall(call, decision);
+              } catch (error) {
+                const reason = pausedReason(error);
+                if (reason === undefined) throw error;
+                // The tool called pause(reason): stop until a person decides, then run the tool again with the decision.
+                state.waiting = { toolCallId: call.id, name: call.name, input: call.input, reason };
+                await save();
+                return JOB_WAITS;
+              }
+              last.results.push(result);
               await save();
-              return JOB_WAITS;
             }
-            let result: AgentToolCall & { text: string };
-            try {
-              result = await runCall(call, decision);
-            } catch (error) {
-              const reason = pausedReason(error);
-              if (reason === undefined) throw error;
-              // The tool called pause(reason): stop until a person decides, then run the tool again with the decision.
-              state.waiting = { toolCallId: call.id, name: call.name, input: call.input, reason };
-              await save();
-              return JOB_WAITS;
-            }
-            last.results.push(result);
-            await save();
+            continue;
           }
-          continue;
-        }
-        if (last && !last.calls.length) {
-          state.output = last.text;
+          if (last && !last.calls.length) {
+            state.output = last.text;
+            await save();
+            await finished("done", state.output);
+            return;
+          }
+          const response = await callModel(ctx.ai as AI, { model: o.model, messages: messagesOf(input, state), tools: specs, ...(forId ? { for: forId } : {}) });
+          const calls = specs ? response.toolCalls : [];
+          state.steps.push({ text: response.text, calls, results: [], usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, cost: response.usage.cost } });
           await save();
-          return;
-        }
-        const response = await callModel(ctx.ai as AI, { model: o.model, messages: messagesOf(input, state), tools: specs, ...(forId ? { for: forId } : {}) });
-        const calls = specs ? response.toolCalls : [];
-        state.steps.push({ text: response.text, calls, results: [], usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, cost: response.usage.cost } });
-        await save();
-        if (calls.length && state.steps.length >= maxSteps) {
-          throw failWithoutRetry(
-            new InferloError("IL5010", `Agent "${def.name}" was still calling tools after ${maxSteps} steps.`, {
-              status: 502,
-              expose: false,
-              fix: "Raise the agent's maxSteps, give it fewer and more specific tools, or say in its system message when to stop.",
-            }),
-          );
+          if (calls.length && state.steps.length >= maxSteps) {
+            throw failWithoutRetry(
+              new InferloError("IL5010", `Agent "${def.name}" was still calling tools after ${maxSteps} steps.`, {
+                status: 502,
+                expose: false,
+                fix: "Raise the agent's maxSteps, give it fewer and more specific tools, or say in its system message when to stop.",
+              }),
+            );
+          }
         }
       }
     },
   };
+}
+
+/** Totals of a run's stored steps. */
+function usageOf(state: AgentState): AgentUsage {
+  return state.steps.reduce((sum, s) => ({ inputTokens: sum.inputTokens + s.usage.inputTokens, outputTokens: sum.outputTokens + s.usage.outputTokens, cost: sum.cost + s.usage.cost }), { inputTokens: 0, outputTokens: 0, cost: 0 });
 }
 
 function runOf(record: JobRecord, state: AgentState | null): AgentRun {

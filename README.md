@@ -118,6 +118,7 @@ npm install @browserlessapi/inferlo
 - [Routes](docs/routes.md)
 - [Auth](docs/auth.md)
 - [AI](docs/ai.md)
+- [Durable agents](docs/agents.md)
 - [Modules](docs/modules.md)
 - [Service-to-service calls](docs/services.md)
 - [Caching](docs/caching.md)
