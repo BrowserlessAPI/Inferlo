@@ -2833,6 +2833,7 @@ export const app = createApp({
 - Invalid options (an http endpoint that is not localhost, an endpoint with a path, an unknown option) fail at startup with IL6048.
 - Each file is sent and read in one request. Bytes from `put(key, data)` are sent with their SHA-256 hash; a stream from `put(key, stream, { size })` is sent as it is read, with its `Content-Length` and `UNSIGNED-PAYLOAD` (use an https endpoint, as required outside localhost), up to 5 GiB per object (larger is IL6039). On Deno, whose `fetch` cannot send a stream with a `Content-Length`, the stream is read into memory first.
 - For streams, `timeoutMs` is the longest wait without any bytes moving, so large files are not cut off while they move; a download that stalls errors its stream with IL6049.
+- Besides AWS's published signatures and AWS's own signer, `s3Storage()` is tested in CI against real S3-compatible servers on their oldest supported and latest versions: SeaweedFS 4.00 and latest, and RustFS 1.0.0 and latest, with every storage operation, streamed uploads and downloads of 24 MiB and signed download URLs. MinIO speaks the same API, but its server is no longer published on Docker Hub, so CI does not run it.
 
 ## Signed download URLs
 
@@ -7200,6 +7201,7 @@ Every version range below is tested in CI on its oldest supported and its latest
 | Ts.ED (`/tsed`) | 8.0.1 and newer |
 | Koa (`/koa`) | 2 (newest 2.x) and 3 |
 | Encore.ts (`toNodeHandler` in a raw endpoint, `/ai` in services) | encore.dev 1.51.0 and newer |
+| S3-compatible object stores (`s3Storage()`) | AWS S3, Cloudflare R2 and any S3-compatible server; tested against SeaweedFS 4.00 and latest and RustFS 1.0.0 and latest |
 | Next.js (`/nextjs`, App Router) | 15 (newest 15.x) and 16 |
 | Nuxt, Nitro and h3 (`/h3`) | h3 1 (newest 1.x: Nitro 2, Nuxt 3 and 4) and h3 2 (Nitro 3) |
 | Vercel AI SDK UI (`toResponse({ format: "ai-sdk" })` for `useChat`) | `ai` package 5.0.0 and newer (UI message stream protocol v1) |

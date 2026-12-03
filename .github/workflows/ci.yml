@@ -301,6 +301,52 @@ jobs:
           bun-version: latest
       - run: bun test test/bullmq.test.ts test/agents.test.ts
 
+  s3:
+    name: S3 storage on ${{ matrix.server.name }} ${{ matrix.server.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        server:
+          # SeaweedFS fixes only its newest release: 4.00 (2025-11-03) starts the 4.x line, latest = newest release.
+          # Needs more volumes than the default, because every bucket gets its own collection.
+          - { name: SeaweedFS, version: "4.00", image: "chrislusf/seaweedfs:4.00", port: 8333 }
+          - { name: SeaweedFS, version: latest, image: "chrislusf/seaweedfs:latest", port: 8333 }
+          # RustFS 1.0.0 (2026-09-16) is its first stable release; latest = newest release.
+          - { name: RustFS, version: "1.0.0", image: "rustfs/rustfs:1.0.0", port: 9000 }
+          - { name: RustFS, version: latest, image: "rustfs/rustfs:latest", port: 9000 }
+    env:
+      INFERLO_TEST_S3_ENDPOINT: http://localhost:${{ matrix.server.port }}
+      INFERLO_TEST_S3_ACCESS_KEY: inferlo
+      INFERLO_TEST_S3_SECRET_KEY: inferlo-test-secret-key
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - name: npm ci
+        run: for attempt in 1 2 3; do timeout --kill-after=20 180 npm ci && exit 0; echo "npm ci attempt $attempt failed or stalled"; done; exit 1
+      # Started with docker run, because a service container cannot be given a command.
+      - name: Start ${{ matrix.server.name }} ${{ matrix.server.version }}
+        run: |
+          if [ "${{ matrix.server.name }}" = "SeaweedFS" ]; then
+            mkdir -p "$RUNNER_TEMP/seaweedfs"
+            echo '{"identities":[{"name":"inferlo","credentials":[{"accessKey":"inferlo","secretKey":"inferlo-test-secret-key"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' > "$RUNNER_TEMP/seaweedfs/s3.json"
+            docker run -d --name s3 -p 8333:8333 -v "$RUNNER_TEMP/seaweedfs:/etc/seaweedfs-test" ${{ matrix.server.image }} server -s3 -s3.port=8333 -s3.config=/etc/seaweedfs-test/s3.json -dir=/data -volume.max=100 -master.volumeSizeLimitMB=32
+          else
+            docker run -d --name s3 -p 9000:9000 -e RUSTFS_ACCESS_KEY=inferlo -e RUSTFS_SECRET_KEY=inferlo-test-secret-key ${{ matrix.server.image }}
+          fi
+          for i in $(seq 1 60); do curl -s -o /dev/null "http://localhost:${{ matrix.server.port }}/" && exit 0; sleep 1; done
+          docker logs s3; exit 1
+      - run: node --test --test-reporter=spec test/s3-servers.test.ts
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: latest
+      - run: bun test test/s3-servers.test.ts
+      - if: failure()
+        run: docker logs s3 2>&1 | tail -100
+
   performance:
     # Fails when Inferlo's throughput relative to Fastify's (same runner, same run) drops below the floors in
     # bench/perf/limits.json, so a slower change is caught whatever the speed of the runner.

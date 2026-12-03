@@ -11,7 +11,12 @@ All notable changes are listed here. Inferlo follows [semantic versioning](https
 
 ### Changed
 
+- `s3Storage()` is tested in CI against real S3-compatible servers on their oldest supported and latest versions: SeaweedFS 4.00 and latest, and RustFS 1.0.0 and latest (new test file test/s3-servers.test.ts, run with `INFERLO_TEST_S3_ENDPOINT`, `INFERLO_TEST_S3_ACCESS_KEY` and `INFERLO_TEST_S3_SECRET_KEY`), covering every storage operation, streamed uploads and downloads of 24 MiB, signed download URLs and refused credentials. MinIO is not run: its server is no longer published on Docker Hub.
 - New versions in CI: PostgreSQL 19 (released 2026-11-19) as its own job and in the Node.js jobs, MySQL 9.7 (the newer LTS line, next to 8.4 and latest) and TypeScript 6.0 (the last JavaScript-based line, next to 5.9 and the latest, 7). CI uses `actions/checkout` 7 and `actions/setup-node` 7; the Release workflow uses `actions/setup-node` 6, because 7 no longer sets the placeholder npm token that `npm ci` needs before publishing. Development dependencies are updated to their newest compatible releases.
+
+### Fixed
+
+- `app.agents.waiting()` on the Redis job store lists runs that started waiting in the same millisecond in the order they stopped (the waiting set is scored in microseconds).
 
 ### Added
 

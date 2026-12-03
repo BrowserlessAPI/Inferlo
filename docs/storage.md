@@ -137,6 +137,7 @@ export const app = createApp({
 - Invalid options (an http endpoint that is not localhost, an endpoint with a path, an unknown option) fail at startup with IL6048.
 - Each file is sent and read in one request. Bytes from `put(key, data)` are sent with their SHA-256 hash; a stream from `put(key, stream, { size })` is sent as it is read, with its `Content-Length` and `UNSIGNED-PAYLOAD` (use an https endpoint, as required outside localhost), up to 5 GiB per object (larger is IL6039). On Deno, whose `fetch` cannot send a stream with a `Content-Length`, the stream is read into memory first.
 - For streams, `timeoutMs` is the longest wait without any bytes moving, so large files are not cut off while they move; a download that stalls errors its stream with IL6049.
+- Besides AWS's published signatures and AWS's own signer, `s3Storage()` is tested in CI against real S3-compatible servers on their oldest supported and latest versions: SeaweedFS 4.00 and latest, and RustFS 1.0.0 and latest, with every storage operation, streamed uploads and downloads of 24 MiB and signed download URLs. MinIO speaks the same API, but its server is no longer published on Docker Hub, so CI does not run it.
 
 ## Signed download URLs
 

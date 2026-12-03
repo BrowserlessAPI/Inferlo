@@ -79,6 +79,7 @@ Every version range below is tested in CI on its oldest supported and its latest
 | Ts.ED (`/tsed`) | 8.0.1 and newer |
 | Koa (`/koa`) | 2 (newest 2.x) and 3 |
 | Encore.ts (`toNodeHandler` in a raw endpoint, `/ai` in services) | encore.dev 1.51.0 and newer |
+| S3-compatible object stores (`s3Storage()`) | AWS S3, Cloudflare R2 and any S3-compatible server; tested against SeaweedFS 4.00 and latest and RustFS 1.0.0 and latest |
 | Next.js (`/nextjs`, App Router) | 15 (newest 15.x) and 16 |
 | Nuxt, Nitro and h3 (`/h3`) | h3 1 (newest 1.x: Nitro 2, Nuxt 3 and 4) and h3 2 (Nitro 3) |
 | Vercel AI SDK UI (`toResponse({ format: "ai-sdk" })` for `useChat`) | `ai` package 5.0.0 and newer (UI message stream protocol v1) |
