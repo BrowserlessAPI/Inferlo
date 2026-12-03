@@ -524,13 +524,23 @@ function mysqlJobStore(adapter: Adapter, staleAfterMs: number): JobStore {
         \`id\` CHAR(36) PRIMARY KEY, \`name\` VARCHAR(255) NOT NULL, \`input\` JSON NOT NULL, \`status\` VARCHAR(16) NOT NULL,
         \`attempts\` INT NOT NULL, \`max_attempts\` INT NOT NULL, \`run_at\` DATETIME(3) NOT NULL,
         \`last_error\` MEDIUMTEXT, \`created_at\` DATETIME(3) NOT NULL, \`updated_at\` DATETIME(3) NOT NULL,
-        \`traceparent\` TEXT, \`tracestate\` TEXT, \`tenant_id\` TEXT,
+        \`traceparent\` TEXT, \`tracestate\` TEXT, \`tenant_id\` TEXT, \`state\` JSON,
         INDEX \`inferlo_jobs_due_idx\` (\`status\`, \`run_at\`, \`created_at\`)
       ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
-    ).catch((error) => {
-      ready = undefined;
-      throw error;
-    });
+    )
+      .then(async () => {
+        // Tables created by earlier versions get the agent state column (Inferlo 0.11). MySQL has no ADD COLUMN IF
+        // NOT EXISTS: an instance that adds it at the same moment as another gets error 1060 (duplicate column).
+        const found = await sql("SELECT 1 FROM information_schema.COLUMNS WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'inferlo_jobs' AND `COLUMN_NAME` = 'state'", []);
+        if (found.length) return;
+        await sql("ALTER TABLE `inferlo_jobs` ADD COLUMN `state` JSON", []).catch((error: unknown) => {
+          if ((error as { errno?: number } | null)?.errno !== 1060) throw error;
+        });
+      })
+      .catch((error) => {
+        ready = undefined;
+        throw error;
+      });
     await ready;
   };
   const marks = (list: readonly unknown[]) => list.map(() => "?").join(", ");
@@ -607,6 +617,30 @@ function mysqlJobStore(adapter: Adapter, staleAfterMs: number): JobStore {
     async touch(id) {
       await table();
       await write("UPDATE `inferlo_jobs` SET `updated_at` = UTC_TIMESTAMP(3) WHERE `id` = ? AND `status` = 'running'", [id]);
+    },
+    async getState(id) {
+      await table();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+      const rows = await sql("SELECT `state` FROM `inferlo_jobs` WHERE `id` = ?", [id]);
+      const state = rows[0]?.state;
+      if (state === undefined || state === null) return null;
+      return typeof state === "string" ? (JSON.parse(state) as unknown) : state;
+    },
+    async setState(id, state) {
+      await table();
+      // Also reports the job alive: a run that keeps storing steps is not stuck.
+      await write("UPDATE `inferlo_jobs` SET `state` = CAST(? AS JSON), `updated_at` = UTC_TIMESTAMP(3) WHERE `id` = ?", [JSON.stringify(state ?? null), id]);
+    },
+    async waiting({ names, limit, tenantId }) {
+      await table();
+      const max = Math.max(0, Math.floor(limit));
+      if (!names.length || !max) return [];
+      const params: unknown[] = [...names];
+      const tenant = tenantId === undefined ? "" : " AND `tenant_id` = ?";
+      if (tenantId !== undefined) params.push(tenantId);
+      // Uses the (status, run_at, created_at) index to find waiting runs; there are few of them, so the sort is cheap.
+      const rows = await sql(`SELECT ${columns} FROM \`inferlo_jobs\` WHERE \`status\` = 'waiting' AND \`name\` IN (${marks(names)})${tenant} ORDER BY \`updated_at\`, \`created_at\` LIMIT ${max}`, params);
+      return rows.map(fromRow);
     },
   };
 }

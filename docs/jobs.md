@@ -243,6 +243,7 @@ export const app = createApp({
 - An instance only claims jobs it has registered, so during a rolling deploy an old instance never picks up a job that only the new code knows.
 - While a job runs, its worker reports every 30 seconds that it is still alive. A job still `"running"` without a report for 5 minutes (its process crashed or was killed) is picked up again as its next attempt, with `lastError` saying the worker stopped. If it has no attempts left, it is marked `"failed"` instead. This is why handlers must be safe to run twice.
 - `{ store: "database" }` needs the Postgres or MySQL adapter (IL6012). Any other store name raises IL6011.
+- [Durable agents](ai.md#durable-agents) keep their stored steps in the column `state` of `inferlo_jobs` on both databases (added to tables created by earlier versions on first use). Runs waiting for a person keep the status `waiting` and are never claimed until `app.agents.resume()` moves them on.
 - `app.jobs.get(id)` reads the record from the table, so any instance can check a job's status.
 
 Or keep them in Redis, with the same guarantees:

@@ -1,0 +1,4 @@
+{
+  "title": "Durable agent runs kept in MySQL",
+  "prompt": "Create src/lib/support-app.ts. Export `summarize`, an Inferlo durable agent named \"summarize\" on the \"fast\" model alias with the input { text: string } and no tools. Also export `function createSupportApp(databaseUrl: string)` that returns an Inferlo app named \"support\" on the MySQL database at that URL, with this agent registered, whose agent runs and their stored steps are kept in that MySQL database, so every instance of the app shares them and runs survive restarts. Use Inferlo's built-in MySQL support; do not write your own store."
+}

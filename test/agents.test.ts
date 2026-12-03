@@ -3,7 +3,9 @@ import { after, describe, test } from "node:test";
 import { createClient } from "redis";
 import { agent, createApp, httpError, InferloError, isAgent, mockProvider, pause, route, t, tool, type AgentInput, type JobStore } from "../src/index.ts";
 import { postgres } from "../src/db/postgres.ts";
-import { memoryJobStore } from "../src/jobs.ts";
+import type { Adapter } from "../src/index.ts";
+import { MYSQL_URL, mysqlAdapter } from "./mysql-adapter.ts";
+import { AGENT_JOB_PREFIX, databaseJobStore, memoryJobStore } from "../src/jobs.ts";
 import { readJson } from "../src/testing.ts";
 import type { RedisClient } from "../src/redis.ts";
 import { bullmqJobStore, type BullMQJob, type BullMQQueue, type BullMQWorker } from "../src/bullmq.ts";
@@ -535,6 +537,77 @@ describe("agent runs on Postgres", { skip: !PG_URL && "set INFERLO_TEST_DATABASE
     assert.equal(done.output, 'Result: {"orderId":"PG2","status":"shipped"} | {"refunded":"PG2"}');
     assert.equal(refunds, 1);
     await after.close();
+  });
+});
+
+describe("agent runs on MySQL", { skip: !MYSQL_URL && "set INFERLO_TEST_MYSQL_URL" }, () => {
+  // One database for the suite, shared by the app instances that stand for a restart.
+  const db = MYSQL_URL ? mysqlAdapter() : (undefined as unknown as Adapter);
+  after(async () => {
+    if (MYSQL_URL) await db.close?.();
+  });
+
+  test("a table from an earlier version gets the state column on first use", async () => {
+    await db.sql!(
+      "CREATE TABLE `inferlo_jobs` (`id` CHAR(36) PRIMARY KEY, `name` VARCHAR(255) NOT NULL, `input` JSON NOT NULL, `status` VARCHAR(16) NOT NULL, `attempts` INT NOT NULL, `max_attempts` INT NOT NULL, `run_at` DATETIME(3) NOT NULL, `last_error` MEDIUMTEXT, `created_at` DATETIME(3) NOT NULL, `updated_at` DATETIME(3) NOT NULL, `traceparent` TEXT, `tracestate` TEXT, `tenant_id` TEXT, INDEX `inferlo_jobs_due_idx` (`status`, `run_at`, `created_at`)) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+      [],
+    );
+    // Two instances starting at once both find the column missing; only one adds it.
+    await Promise.all([1, 2].map(() => createApp({ db, agents: [support], jobQueue: { store: "database" }, logger: quiet }).jobs.runDue()));
+    const columns = await db.sql!("SELECT `COLUMN_NAME` AS `name`, `DATA_TYPE` AS `type` FROM information_schema.COLUMNS WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'inferlo_jobs' AND `COLUMN_NAME` = 'state'", []);
+    assert.deepEqual(columns.map((c) => [c.name, String(c.type).toLowerCase()]), [["state", "json"]]);
+  });
+
+  test("steps are stored in inferlo_jobs, so a run resumes on another instance after a restart", async () => {
+    ran.lookup = ran.save = 0;
+    saveFailures = 1;
+    const make = (provider: ReturnType<typeof mockProvider>) =>
+      createApp({ db, ai: { providers: { mock: provider }, models: { smart: "mock:big" } }, agents: [support], jobQueue: { store: "database" }, logger: quiet });
+    const before = make(scripted());
+    const { id } = await before.agents.start(support, { question: "Where?", orderId: "MY1" }, { for: "user-9" });
+    assert.deepEqual(await before.jobs.runDue(), { done: 0, retried: 1, failed: 0 });
+    const stopped = (await before.agents.get(id))!;
+    assert.equal(stopped.status, "pending");
+    assert.equal(stopped.steps.length, 2);
+    assert.equal(stopped.for, "user-9");
+
+    const second = scripted();
+    const after = make(second);
+    assert.deepEqual(await after.jobs.runDue({ now: new Date(Date.now() + 60_000) }), { done: 1, retried: 0, failed: 0 });
+    const run = (await after.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.equal(second.calls.length, 1);
+    assert.deepEqual(ran, { lookup: 1, save: 2 });
+    assert.equal(run.output, 'Done: {"orderId":"MY1","status":"shipped"} | {"saved":"asked about order"}');
+  });
+
+  test("waiting runs are stored with their call, listed per tenant, longest waiting first, and resumed on another instance", async () => {
+    refunds = 0;
+    const make = () => createApp({ db, ai: { providers: { mock: refundModel() }, models: { smart: "mock:m" } }, agents: [refunder], jobQueue: { store: "database" }, logger: quiet });
+    const before = make();
+    const first = await before.agents.start(refunder, { orderId: "MY2" }, { tenantId: "org-a" });
+    await before.jobs.runDue();
+    const second = await before.agents.start(refunder, { orderId: "MY3" }, { tenantId: "org-b" });
+    await before.jobs.runDue();
+    assert.equal((await before.agents.get(first.id))!.status, "waiting");
+    // Waiting runs are not claimed again, however late it is.
+    assert.deepEqual(await before.jobs.runDue({ now: new Date(Date.now() + 365 * 86_400_000) }), { done: 0, retried: 0, failed: 0 });
+
+    const after = make();
+    assert.deepEqual((await after.agents.waiting()).map((r) => r.id), [first.id, second.id]);
+    assert.deepEqual((await after.agents.waiting({ limit: 1 })).map((r) => r.id), [first.id]);
+    const [run] = await databaseJobStore(db).waiting!({ names: [AGENT_JOB_PREFIX + refunder.name], limit: 10, tenantId: "org-b" });
+    assert.equal(run!.id, second.id);
+    assert.equal((await after.agents.get(second.id))!.tenantId, "org-b");
+    const waitingRun = (await after.agents.waiting()).find((r) => r.id === second.id)!;
+    assert.deepEqual(waitingRun.approval, { toolCallId: waitingRun.approval!.toolCallId, name: "refund", input: { orderId: "MY3" } });
+    await after.agents.resume(first.id, { approve: true });
+    await after.agents.resume(second.id, { approve: false });
+    assert.deepEqual(await after.agents.waiting(), []);
+    await after.jobs.runDue();
+    assert.equal((await after.agents.get(first.id))!.output, 'Result: {"orderId":"MY2","status":"shipped"} | {"refunded":"MY2"}');
+    assert.match((await after.agents.get(second.id))!.output!, /not_approved/);
+    assert.equal(refunds, 1);
   });
 });
 

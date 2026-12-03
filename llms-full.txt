@@ -1979,7 +1979,7 @@ export const status = route.get("/support/:id", { params: t.object({ id: t.uuid(
 - **Tenants.** In a request with a tenant, `ctx.agents` sees only that tenant's runs: `get` returns null for others, `resume` raises IL5049 and `waiting` leaves them out. `app.agents` sees every run.
 - **Reading a run.** `ctx.agents.get(id)` (or `app.agents.get(id)`) returns `{ id, agent, status, input, for, steps, usage, output, error, attempts, tenantId, createdAt, updatedAt }`, or null for an unknown id. `status` is `"pending"` (queued, or waiting for a retry, with `error`), `"running"`, `"done"` (with `output`, the final answer) or `"failed"` (with `error`). Each step has the model's `text`, its finished `toolCalls` (`name`, `input`, `status`, `output`, `isError`) and its `usage`; `usage` has the totals and the cost.
 - **Step limit.** `maxSteps` (default 10, at most 100) is the most model calls of a run. A run whose model is still calling tools at the limit fails at once with IL5010, without retries.
-- **Stores.** Steps are kept by the job store: the default memory store (development and tests), `jobQueue: { store: "database" }` on Postgres (column `state` of `inferlo_jobs`, added to existing tables on first use) `jobQueue: { store: "redis" }` (field `state` of the run's hash; waiting runs never expire, finished runs expire like other finished jobs) and [`bullmqJobStore(queue, worker)`](jobs.md#bullmq) (the job's data; a waiting run is a delayed job that only `resume` moves on). Other job stores raise IL5047 when the app has agents.
+- **Stores.** Steps are kept by the job store: the default memory store (development and tests), `jobQueue: { store: "database" }` on Postgres or MySQL (column `state` of `inferlo_jobs`, `jsonb` on Postgres and `JSON` on MySQL, added to existing tables on first use), `jobQueue: { store: "redis" }` (field `state` of the run's hash; waiting runs never expire, finished runs expire like other finished jobs) and [`bullmqJobStore(queue, worker)`](jobs.md#bullmq) (the job's data; a waiting run is a delayed job that only `resume` moves on). Other job stores raise IL5047 when the app has agents.
 
 ### Human approval
 
@@ -2543,6 +2543,7 @@ export const app = createApp({
 - An instance only claims jobs it has registered, so during a rolling deploy an old instance never picks up a job that only the new code knows.
 - While a job runs, its worker reports every 30 seconds that it is still alive. A job still `"running"` without a report for 5 minutes (its process crashed or was killed) is picked up again as its next attempt, with `lastError` saying the worker stopped. If it has no attempts left, it is marked `"failed"` instead. This is why handlers must be safe to run twice.
 - `{ store: "database" }` needs the Postgres or MySQL adapter (IL6012). Any other store name raises IL6011.
+- [Durable agents](ai.md#durable-agents) keep their stored steps in the column `state` of `inferlo_jobs` on both databases (added to tables created by earlier versions on first use). Runs waiting for a person keep the status `waiting` and are never claimed until `app.agents.resume()` moves them on.
 - `app.jobs.get(id)` reads the record from the table, so any instance can check a job's status.
 
 Or keep them in Redis, with the same guarantees:
@@ -7569,7 +7570,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Unknown agent.** `agents.start(agent, input)` got an agent that is not in `createApp({ agents })`, or two registered agents have the same name. Add the agent (or its module) to `createApp({ agents: [...] })` and give each agent a unique name. See [Durable agents](ai.md#durable-agents).
 
 ### IL5047
-**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, `{ store: "redis" }` with `createApp({ redis })`, `bullmqJobStore(queue, worker)` from `@browserlessapi/inferlo/bullmq`, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
+**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres or MySQL, `{ store: "redis" }` with `createApp({ redis })`, `bullmqJobStore(queue, worker)` from `@browserlessapi/inferlo/bullmq`, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
 
 ### IL5048
 **Invalid agent decision (400).** `app.agents.resume(id, decision)` takes `{ approve: true }` to run the tool call a run waits for, or `{ approve: false, note }` to refuse it, with a note of at most 2000 characters. `app.agents.waiting({ limit })` takes a whole number from 1 to 1000. See [Human approval](ai.md#human-approval).

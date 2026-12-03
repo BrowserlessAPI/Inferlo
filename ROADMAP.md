@@ -47,7 +47,7 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Durable agents part 1b-2: `pause(reason)` called inside an agent's tool stops the run as `"waiting"` until `app.agents.resume(id, { approve, note })`, with the tool told about the decision on its next run
 - [x] Durable agents part 1c-1: the Redis job store keeps agent steps and waiting runs (tested on Redis 6.2, 7.2 and latest in CI)
 - [x] Durable agents part 1c-2a: the BullMQ job store keeps agent steps and waiting runs (a waiting run is a delayed job that only `resume` moves on), tested on BullMQ 5.0.0 and latest
-- [ ] Durable agents part 1c-2b: the MySQL job store keeps agent steps and waiting runs (`state` column, tested on MySQL 8.4, 9.7 and latest in CI)
+- [x] Durable agents part 1c-2b: the MySQL job store keeps agent steps and waiting runs (`state` column, tested on MySQL 8.4, 9.7 and latest in CI)
 - [ ] Durable agents part 1c-2c: an `agent.finished` event, an agents docs page of its own, a `templates/app` example and more benchmark tasks
 
 ### Enterprise readiness (top priority, alongside integrations)
