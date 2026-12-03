@@ -292,14 +292,14 @@ interface StoredStep {
   usage: AgentUsage;
 }
 
-/** A store that keeps agent steps: the memory, Postgres and Redis job stores. */
+/** A store that keeps agent steps: the memory, Postgres, Redis and BullMQ job stores. */
 type StateStore = JobStore & Required<Pick<JobStore, "getState" | "setState" | "waiting">>;
 
 /** Raise IL5047 when agents are registered but the job store cannot keep their steps. */
 export function checkAgentStore(agents: readonly AgentDef[], store: JobStore, queue: string): asserts store is StateStore {
   if (!agents.length || (typeof store.getState === "function" && typeof store.setState === "function" && typeof store.waiting === "function")) return;
   throw new InferloError("IL5047", `Agents need a job store that keeps their steps, but the "${queue}" job store does not.`, {
-    fix: 'Use createApp({ jobQueue: { store: "database" } }) on Postgres, { store: "redis" } with createApp({ redis }), or the default memory store in development and tests.',
+    fix: 'Use createApp({ jobQueue: { store: "database" } }) on Postgres, { store: "redis" } with createApp({ redis }), bullmqJobStore(queue, worker), or the default memory store in development and tests.',
   });
 }
 

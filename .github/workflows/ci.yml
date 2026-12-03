@@ -295,11 +295,11 @@ jobs:
       - run: npm install --no-save bullmq@${{ matrix.versions.bullmq }}
       - run: node -p "'bullmq ' + require('./node_modules/bullmq/package.json').version"
       - run: npx tsc --noEmit
-      - run: node --test --test-reporter=spec test/bullmq.test.ts
+      - run: node --test --test-reporter=spec test/bullmq.test.ts test/agents.test.ts
       - uses: ./.github/actions/setup-bun
         with:
           bun-version: latest
-      - run: bun test test/bullmq.test.ts
+      - run: bun test test/bullmq.test.ts test/agents.test.ts
 
   performance:
     # Fails when Inferlo's throughput relative to Fastify's (same runner, same run) drops below the floors in

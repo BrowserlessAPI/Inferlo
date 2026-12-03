@@ -313,7 +313,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Unknown agent.** `agents.start(agent, input)` got an agent that is not in `createApp({ agents })`, or two registered agents have the same name. Add the agent (or its module) to `createApp({ agents: [...] })` and give each agent a unique name. See [Durable agents](ai.md#durable-agents).
 
 ### IL5047
-**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, `{ store: "redis" }` with `createApp({ redis })`, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
+**Agents need a job store that keeps their steps.** The app has agents, but its job store cannot store their steps. Use `createApp({ jobQueue: { store: "database" } })` on Postgres, `{ store: "redis" }` with `createApp({ redis })`, `bullmqJobStore(queue, worker)` from `@browserlessapi/inferlo/bullmq`, or the default memory store in development and tests. See [Durable agents](ai.md#durable-agents).
 
 ### IL5048
 **Invalid agent decision (400).** `app.agents.resume(id, decision)` takes `{ approve: true }` to run the tool call a run waits for, or `{ approve: false, note }` to refuse it, with a note of at most 2000 characters. `app.agents.waiting({ limit })` takes a whole number from 1 to 1000. See [Human approval](ai.md#human-approval).

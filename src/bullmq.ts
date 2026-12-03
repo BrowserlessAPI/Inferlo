@@ -15,6 +15,10 @@
  * them with moveToCompleted or moveToFailed. While a job runs its lock is extended every lockDuration / 2; a job
  * whose lock expired (its process stopped) is moved back by BullMQ's stalled-job check and run again as its next
  * attempt, or failed when it has no attempts left.
+ *
+ * Durable agents: a run's stored steps are kept in job.data.state. A run that waits for a person (app.agents.resume)
+ * is a delayed BullMQ job marked with job.data.waitingSince, due in a year; resume promotes it. If one is due before
+ * anyone decided, Inferlo delays it again without running it.
  */
 import { InferloError } from "./errors.ts";
 import { STOPPED_MESSAGE, type JobRecord, type JobStore } from "./jobs.ts";
@@ -37,6 +41,8 @@ export interface BullMQJob {
   moveToCompleted(returnValue: any, token: string, fetchNext?: boolean): Promise<unknown>;
   moveToFailed(error: Error, token: string, fetchNext?: boolean): Promise<unknown>;
   moveToDelayed(timestamp: number, token?: string): Promise<unknown>;
+  /** Moves a delayed job to the wait list (durable agents: app.agents.resume). */
+  promote?(): Promise<unknown>;
 }
 
 /** A BullMQ Queue (new Queue(name, { connection })): the parts Inferlo uses. */
@@ -44,6 +50,8 @@ export interface BullMQQueue {
   readonly name: string;
   add(name: string, data: any, options?: any): Promise<unknown>;
   getJob(id: string): Promise<BullMQJob | undefined | null>;
+  /** Delayed jobs, soonest due first (durable agents: app.agents.waiting()). */
+  getDelayed?(start?: number, end?: number): Promise<(BullMQJob | undefined)[]>;
 }
 
 /** A BullMQ Worker without a processor (new Worker(name, null, { connection, autorun: false })): the parts Inferlo uses. */
@@ -56,6 +64,8 @@ export interface BullMQWorker {
 
 /** Finished (done or failed) jobs are kept this long in BullMQ (removeOnComplete and removeOnFail), as in the Redis store. */
 export const BULLMQ_KEEP_FINISHED_MS = 7 * 24 * 60 * 60_000;
+/** How far ahead a waiting agent run is due: it is delayed again if nobody decided by then. */
+const WAIT_MS = 365 * 24 * 60 * 60_000;
 const NOT_INFERLO = "Not an Inferlo job: the queue given to bullmqJobStore() must hold only Inferlo jobs. Give Inferlo its own BullMQ queue.";
 
 /** What Inferlo keeps in job.data. */
@@ -68,8 +78,12 @@ interface Data {
   trace?: { traceparent: string; tracestate?: string };
   tenantId?: string;
   lastError?: string;
-  /** Attempts that ended (with a retry) so far: an attempt started but never ended was stopped. */
+  /** Attempts that ended (with a retry or a wait) so far: an attempt started but never ended was stopped. */
   ended?: number;
+  /** Durable agents: the run's stored steps. */
+  state?: unknown;
+  /** Durable agents: when the run started waiting for a person (ms), while it waits. */
+  waitingSince?: number;
 }
 
 function isData(data: unknown): data is Data {
@@ -157,6 +171,12 @@ export function bullmqJobStore(queue: BullMQQueue, worker: BullMQWorker): JobSto
         }
         const data: Data = { ...job.data };
         const attempts = attemptsOf(job);
+        if (data.waitingSince !== undefined) {
+          // A waiting agent run that came due before anyone decided: delay it again, without running it.
+          await job.updateData({ ...data, ended: attempts });
+          await job.moveToDelayed(Date.now() + WAIT_MS, token);
+          continue;
+        }
         // An attempt that started but never ended: its worker stopped and BullMQ moved the job back.
         if (attempts - 1 > (data.ended ?? 0)) {
           data.lastError = STOPPED_MESSAGE;
@@ -174,9 +194,22 @@ export function bullmqJobStore(queue: BullMQQueue, worker: BullMQWorker): JobSto
 
     async update(id, patch) {
       const claimed = release(id);
-      if (!claimed) return;
+      if (!claimed) {
+        // app.agents.resume(): a waiting run is queued to continue now.
+        if (patch.status !== "pending") return;
+        const job = await queue.getJob(id);
+        if (!job || !isData(job.data) || job.data.waitingSince === undefined || (await job.getState()) !== "delayed") return;
+        const { waitingSince: _since, ...data } = job.data;
+        await job.updateData({ ...data, runAt: (patch.runAt ?? new Date()).getTime() });
+        await job.promote!();
+        return;
+      }
       const { job, token, data, attempts } = claimed;
-      if (patch.status === "done") {
+      if (patch.status === "waiting") {
+        // A durable agent run stopped for a person: a delayed job that only app.agents.resume() moves on.
+        await job.updateData({ ...data, waitingSince: Date.now(), ended: attempts });
+        await job.moveToDelayed(Date.now() + WAIT_MS, token);
+      } else if (patch.status === "done") {
         await job.moveToCompleted(null, token, false);
       } else if (patch.status === "failed") {
         await job.updateData({ ...data, ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}) });
@@ -193,12 +226,47 @@ export function bullmqJobStore(queue: BullMQQueue, worker: BullMQWorker): JobSto
       if (!job || !isData(job.data)) return null;
       const state = await job.getState();
       if (state === "unknown") return null;
-      const status = STATUS[state] ?? "pending";
       const claimed = active.get(id);
       const data: Data = claimed ? claimed.data : job.data;
-      const record = toRecord(job, data, status, claimed?.attempts ?? attemptsOf(job), job.finishedOn ?? job.processedOn ?? job.timestamp);
+      const status = STATUS[state] ?? (state === "delayed" && data.waitingSince !== undefined ? "waiting" : "pending");
+      const record = toRecord(job, data, status, claimed?.attempts ?? attemptsOf(job), status === "waiting" ? data.waitingSince! : (job.finishedOn ?? job.processedOn ?? job.timestamp));
       if (status === "failed" && job.failedReason && record.lastError === undefined) record.lastError = job.failedReason;
       return record;
+    },
+
+    async getState(id) {
+      const claimed = active.get(id);
+      if (claimed) return claimed.data.state ?? null;
+      const job = await queue.getJob(id);
+      return job && isData(job.data) ? (job.data.state ?? null) : null;
+    },
+
+    async setState(id, state) {
+      const claimed = active.get(id);
+      if (claimed) {
+        claimed.data.state = state;
+        await claimed.job.updateData(claimed.data);
+        return;
+      }
+      const job = await queue.getJob(id);
+      if (job && isData(job.data)) await job.updateData({ ...job.data, state });
+    },
+
+    async waiting({ names, limit, tenantId }) {
+      if (!fn(queue, "getDelayed")) throw invalid("app.agents.waiting() needs the queue's getDelayed(), which every BullMQ 5 and 6 Queue has");
+      const out: JobRecord[] = [];
+      // Waiting runs are delayed jobs due WAIT_MS after they started waiting, so soonest due is longest waiting.
+      for (let start = 0; out.length < limit; start += 100) {
+        const page = await queue.getDelayed!(start, start + 99);
+        for (const job of page) {
+          if (!job || !isData(job.data) || job.data.waitingSince === undefined || !names.includes(job.name)) continue;
+          if (tenantId !== undefined && job.data.tenantId !== tenantId) continue;
+          out.push(toRecord(job, job.data, "waiting", attemptsOf(job), job.data.waitingSince));
+          if (out.length >= limit) break;
+        }
+        if (page.length < 100) break;
+      }
+      return out.sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
     },
   };
 }

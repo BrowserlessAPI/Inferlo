@@ -6,6 +6,7 @@ import { postgres } from "../src/db/postgres.ts";
 import { memoryJobStore } from "../src/jobs.ts";
 import { readJson } from "../src/testing.ts";
 import type { RedisClient } from "../src/redis.ts";
+import { bullmqJobStore, type BullMQJob, type BullMQQueue, type BullMQWorker } from "../src/bullmq.ts";
 
 const PG_URL = process.env.INFERLO_TEST_DATABASE_URL;
 const REDIS_URL = process.env.INFERLO_TEST_REDIS_URL;
@@ -586,5 +587,89 @@ describe("agent runs on Redis", { skip: !REDIS_URL && "set INFERLO_TEST_REDIS_UR
     assert.equal(refunds, 1);
     // Finished runs expire like other finished jobs.
     assert.ok(Number(await redis.sendCommand(["PTTL", `inferlo:${name}:jobs:job:${first.id}`])) > 0);
+  });
+});
+
+// A BullMQ Queue and Worker, typed with what the tests use (bullmq and ioredis are dev dependencies).
+type BullQueue = Omit<BullMQQueue, "getJob"> & { close(): Promise<void>; obliterate(options: { force: boolean }): Promise<void>; getJob(id: string): Promise<(BullMQJob & { promote(): Promise<void> }) | undefined> };
+type BullWorker = BullMQWorker & { close(): Promise<void> };
+type Bull = { Queue: new (name: string, options: object) => BullQueue; Worker: new (name: string, processor: null, options: object) => BullWorker };
+const bull = REDIS_URL ? ((await import("bullmq" as string)) as Bull) : undefined;
+const IORedis = REDIS_URL ? ((await import("ioredis" as string)) as { default: new (url: string, options: object) => { quit(): Promise<unknown> } }).default : undefined;
+
+// describe.skip, because Bun 1.3.0 ignores { skip } on describe.
+(REDIS_URL ? describe : describe.skip)("agent runs on BullMQ", () => {
+  const connection = REDIS_URL ? new IORedis!(REDIS_URL, { maxRetriesPerRequest: null }) : undefined;
+  const name = `agents-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const queues: BullQueue[] = [];
+  const workers: BullWorker[] = [];
+  const store = () => {
+    const queue = new bull!.Queue(name, { connection });
+    const worker = new bull!.Worker(name, null, { connection, autorun: false });
+    queues.push(queue);
+    workers.push(worker);
+    return { queue, store: bullmqJobStore(queue, worker) };
+  };
+  after(async () => {
+    for (const w of workers) await w.close();
+    await queues[0]?.obliterate({ force: true }).catch(() => {});
+    for (const q of queues) await q.close();
+    await connection?.quit();
+  });
+
+  test("steps are stored in the job's data, so another instance reads the run", async () => {
+    ran.lookup = ran.save = 0;
+    saveFailures = 0;
+    const before = appWith(scripted(), { store: store().store });
+    const { id } = await before.agents.start(support, { question: "Where?", orderId: "BQ1" });
+    assert.deepEqual(await before.jobs.runDue(), { done: 1, retried: 0, failed: 0 });
+    const after = appWith(scripted(), { store: store().store });
+    const run = (await after.agents.get(id))!;
+    assert.equal(run.status, "done");
+    assert.equal(run.steps.length, 3);
+    assert.equal(run.output, 'Done: {"orderId":"BQ1","status":"shipped"} | {"saved":"asked about order"}');
+    assert.deepEqual(ran, { lookup: 1, save: 1 });
+  });
+
+  test("waiting runs are delayed jobs that only resume moves on, listed per tenant and resumed on another instance", async () => {
+    refunds = 0;
+    const first = store();
+    const before = refundApp(refundModel(), first.store);
+    const a = await before.agents.start(refunder, { orderId: "BQ2" }, { tenantId: "org-a" });
+    const b = await before.agents.start(refunder, { orderId: "BQ3" }, { tenantId: "org-b" });
+    await before.jobs.runDue();
+    assert.equal(await (await first.queue.getJob(a.id))!.getState(), "delayed");
+    const after = refundApp(refundModel(), store().store);
+    const waiting = await after.agents.waiting();
+    assert.deepEqual(waiting.map((r) => r.id), [a.id, b.id]);
+    assert.deepEqual(waiting.map((r) => [r.status, r.tenantId, r.approval?.name]), [["waiting", "org-a", "refund"], ["waiting", "org-b", "refund"]]);
+    assert.deepEqual((await after.agents.waiting({ limit: 1 })).map((r) => r.id), [a.id]);
+    assert.equal((await after.agents.get(a.id))!.status, "waiting");
+
+    // A waiting run that comes due before anyone decided is delayed again without running.
+    await (await first.queue.getJob(a.id))!.promote();
+    assert.deepEqual(await after.jobs.runDue(), { done: 0, retried: 0, failed: 0 });
+    assert.equal((await after.agents.get(a.id))!.status, "waiting");
+    assert.equal(refunds, 0);
+
+    await after.agents.resume(a.id, { approve: true });
+    await after.agents.resume(b.id, { approve: false });
+    assert.deepEqual(await after.agents.waiting(), []);
+    await after.jobs.runDue();
+    assert.equal((await after.agents.get(a.id))!.output, 'Result: {"orderId":"BQ2","status":"shipped"} | {"refunded":"BQ2"}');
+    assert.match((await after.agents.get(b.id))!.output!, /not_approved/);
+    assert.equal(refunds, 1);
+  });
+
+  test("pause() in a tool waits as a delayed job and continues on resume", async () => {
+    transfers.length = 0;
+    const app = transferApp(transferModel(), store().store);
+    const { id } = await app.agents.start(treasurer, { amount: 7000 });
+    await app.jobs.runDue();
+    assert.equal((await app.agents.waiting())[0]!.approval!.reason, "Transfer of 7000 needs a second person.");
+    await app.agents.resume(id, { approve: true });
+    await app.jobs.runDue();
+    assert.equal((await app.agents.get(id))!.status, "done");
+    assert.deepEqual(transfers.at(-1), { amount: 7000, decision: { approve: true } });
   });
 });
