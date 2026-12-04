@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
-import { createAI, evalSuite, InferloError, isEvalSuite, mockProvider, runEvals, t, type EvalCaseResult } from "../src/index.ts";
+import { agent, agentFinished, createAI, createApp, evalSuite, InferloError, isEvalSuite, job, mockProvider, model, on, pause, runEvals, t, tool, type EvalCaseResult } from "../src/index.ts";
 
 /** A model that answers from the prompt, and a judge that passes answers containing "sorry". */
 const provider = () =>
@@ -122,6 +122,125 @@ describe("runEvals()", () => {
   });
 });
 
+describe("agent cases", () => {
+  const lookups: string[] = [];
+  const lookupOrder = tool("lookupOrder", { description: "Find an order", input: t.object({ orderId: t.string() }) }).handle(async ({ input, run }) => {
+    lookups.push(input.orderId);
+    // Tools get the app's clients in an eval run, like in a real run.
+    const cached = await run!.cache.getOrSet(`order:${input.orderId}`, { ttlMs: 60_000 }, async () => ({ orderId: input.orderId, status: "shipped" }));
+    return cached;
+  });
+  const refundOrder = tool("refundOrder", { description: "Refund an order", input: t.object({ orderId: t.string() }) }).handle(({ input }) => ({ refunded: input.orderId }));
+  const escalate = tool("escalate", { description: "Hand over to a person", input: t.object({ reason: t.string() }) }).handle(({ input, decision }) => {
+    if (!decision) pause(input.reason);
+    return { escalated: true };
+  });
+  const support = agent("support", {
+    model: "fast",
+    system: "Answer order questions.",
+    tools: [lookupOrder, refundOrder, escalate],
+    approval: [refundOrder],
+    input: t.object({ question: t.string(), orderId: t.string() }),
+  });
+
+  /** Looks the order up first; then refunds, escalates or answers, depending on the question. */
+  const provider = () =>
+    mockProvider({
+      respond: (r) => {
+        const last = r.messages.at(-1)!;
+        const first = String(r.messages.find((m) => m.role === "user")!.content);
+        if (r.messages.some((m) => m.role === "system" && String(m.content).startsWith("You grade"))) {
+          const pass = /shipped/.test(first);
+          return JSON.stringify({ pass, reason: pass ? "Gives the status." : "No status." });
+        }
+        if (!first.startsWith("{")) return `You said: ${first}`;
+        const { question, orderId } = JSON.parse(first) as { question: string; orderId: string };
+        if (last.role === "user") return { toolCalls: [{ name: "lookupOrder", input: { orderId } }] };
+        if (question.includes("refund")) return { toolCalls: [{ name: "refundOrder", input: { orderId } }] };
+        if (question.includes("angry")) return { toolCalls: [{ name: "escalate", input: { reason: "Angry customer" } }] };
+        if (question.includes("loop")) return { toolCalls: [{ name: "lookupOrder", input: { orderId } }] };
+        return `Order ${orderId} is shipped (${r.model}).`;
+      },
+    });
+  const finishedRuns: string[] = [];
+  const notify = job("notify", { input: agentFinished.payload }).handle(({ input }) => {
+    finishedRuns.push(input.id);
+  });
+  const makeApp = () =>
+    createApp({
+      ai: { providers: { mock: provider() }, models: { fast: "mock:small", smart: "mock:big" }, pricing: { "mock:small": { input: 1, output: 1 } } },
+      agents: [support],
+      jobs: [notify, on(agentFinished, notify)],
+    });
+
+  const suite = evalSuite("support-agent", {
+    threshold: 0,
+    cases: [
+      { name: "status", agent: support, input: { question: "Where is it?", orderId: "A1" }, expect: { tools: ["lookupOrder"], notTools: ["refundOrder"], maxSteps: 2, contains: "shipped" } },
+      { name: "refund waits", agent: support, input: { question: "I want a refund", orderId: "A2" }, expect: { tools: ["lookupOrder"], approval: "refundOrder" } },
+      { name: "pause waits", agent: support, input: { question: "I am angry", orderId: "A3" }, expect: { approval: "escalate" } },
+      { name: "judged", agent: support, input: { question: "Where is it?", orderId: "A4" }, expect: { judge: "Gives the order status." } },
+      { name: "wrong tools", agent: support, input: { question: "I want a refund", orderId: "A5" }, expect: { notTools: ["refundOrder"], maxSteps: 1 } },
+      { name: "never stops", agent: support, input: { question: "loop", orderId: "A6" }, expect: { tools: ["lookupOrder"] } },
+      { name: "prompt next to agents", prompt: "Hello", expect: { contains: "Order" } },
+    ],
+  });
+
+  test("runs the agent to its end in memory and checks its output, tools, steps and approvals", async () => {
+    const app = makeApp();
+    const report = await runEvals(app, [suite]);
+    const byName = Object.fromEntries(report.suites[0]!.cases.map((c) => [c.name, c]));
+    assert.deepEqual(byName.status!.failures, []);
+    assert.equal(byName.status!.answer, "Order A1 is shipped (small).");
+    assert.deepEqual(byName.status!.run, { status: "done", steps: 2, tools: ["lookupOrder"] });
+    assert.ok(byName.status!.usage.cost > 0);
+    assert.deepEqual(byName["refund waits"]!.failures, []);
+    assert.deepEqual(byName["refund waits"]!.run, { status: "waiting", steps: 2, tools: ["lookupOrder", "refundOrder"], approval: "refundOrder" });
+    assert.deepEqual(byName["pause waits"]!.failures, []);
+    assert.deepEqual(byName.judged!.failures, []);
+    assert.deepEqual(byName["wrong tools"]!.failures, ['stopped waiting for approval of "refundOrder"', "called refundOrder", "took 2 steps, more than 1"]);
+    assert.match(byName["never stops"]!.failures[0]!, /^the run failed: .*after 10 steps/);
+    assert.equal(byName["never stops"]!.run!.status, "failed");
+    assert.match(byName["prompt next to agents"]!.failures[0]!, /does not contain "Order"/);
+    assert.ok(lookups.includes("A1"));
+    // Nothing is queued or stored: no agent runs, and agent.finished is not published.
+    assert.equal((await app.jobs.runDue()).done, 0);
+    assert.deepEqual(finishedRuns, []);
+    assert.deepEqual(await app.agents.waiting(), []);
+  });
+
+  test("tenantId scopes the tools' db to a tenant", async () => {
+    const Note = model("notes", { text: t.string() }, { tenant: true });
+    const saveNote = tool("saveNote", { description: "Save a note", input: t.object({ text: t.string() }) }).handle(({ input, run }) => (run!.db as any).notes.insert(input));
+    const notes = agent("notes", { model: "mock:m", input: t.string(), tools: [saveNote] });
+    const scripted = mockProvider({ respond: (r) => (r.messages.at(-1)!.role === "user" ? { toolCalls: [{ name: "saveNote", input: { text: "hi" } }] } : "saved") });
+    const app = createApp({ ai: { providers: { mock: scripted }, models: {} }, models: [Note], agents: [notes] });
+    const report = await runEvals(app, [evalSuite("tenant", { cases: [{ agent: notes, input: "save hi", tenantId: "org-a", expect: { tools: ["saveNote"], exact: "saved" } }] })]);
+    assert.ok(report.ok, report.suites[0]!.cases[0]!.failures.join());
+    const rows = (await (app.db as any).$allTenants().notes.findMany()) as { tenantId: string }[];
+    assert.deepEqual(rows.map((r) => r.tenantId), ["org-a"]);
+  });
+
+  test("the model option runs agent cases on another model", async () => {
+    const report = await runEvals(makeApp(), [evalSuite("other", { cases: [{ agent: support, input: { question: "Where?", orderId: "B1" }, expect: { contains: "(big)" } }] })], { model: "smart" });
+    assert.ok(report.ok, report.suites[0]!.cases[0]!.failures.join());
+  });
+
+  test("invalid agent cases raise IL5053, and agent cases need the app", async () => {
+    const invalid = (cases: unknown[], pattern: RegExp) =>
+      assert.throws(() => evalSuite("bad", { cases: cases as never }), (e: unknown) => e instanceof InferloError && e.code === "IL5053" && pattern.test(e.message));
+    invalid([{ agent: support, input: { question: 1 }, expect: { tools: ["lookupOrder"] } }], /input does not match agent "support" \(question: /);
+    invalid([{ agent: support, input: { question: "q", orderId: "x" }, expect: {} }], /expect needs at least one of tools, notTools, maxSteps, approval/);
+    invalid([{ agent: support, input: { question: "q", orderId: "x" }, expect: { tools: ["nope"] } }], /expect.tools names "nope", which is not a tool of agent "support"/);
+    invalid([{ agent: support, input: { question: "q", orderId: "x" }, expect: { approval: "refundOrder", contains: "x" } }], /cannot be combined with exact, contains or judge/);
+    invalid([{ agent: support, input: { question: "q", orderId: "x" }, expect: { schema: t.object({}) } }], /expect.schema is for prompt cases/);
+    invalid([{ agent: support, input: { question: "q", orderId: "x" }, prompt: "hi", expect: { maxSteps: 2 } }], /has input instead of prompt/);
+    invalid([{ agent: {}, input: {}, expect: { maxSteps: 2 } }], /agent must be made with agent\(name, options\)/);
+    invalid([{ agent: support, input: { question: "q", orderId: "x" }, expect: { maxSteps: 0 } }], /maxSteps must be a whole number/);
+    await assert.rejects(runEvals(ai(), [suite]), /has agent cases, which run with the app's clients/);
+  });
+});
+
 describe("inferlo test --evals", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const index = pathToFileURL(path.join(repo, "src", "index.ts")).href;
@@ -171,6 +290,26 @@ export default evalSuite("answers", { model: "fast", cases: [{ name: "model", pr
     const other = cli("--model", "smart", "--json");
     assert.equal(other.status, 1, "the answer names big, so the case fails");
     assert.equal(JSON.parse(other.stdout).suites[0].model, "smart");
+  });
+
+  test("--suite runs one suite; an unknown name fails with IL8011", () => {
+    writeFileSync(
+      path.join(root, "evals", "more.eval.ts"),
+      `import { evalSuite } from ${JSON.stringify(index)};
+export const failing = evalSuite("failing", { cases: [{ prompt: "Hi", expect: { exact: "nope" } }] });
+`,
+    );
+    const all = cli("--json");
+    assert.equal(all.status, 1, "the failing suite fails the run");
+    const one = cli("--suite", "answers", "--json");
+    assert.equal(one.status, 0, one.stderr);
+    assert.deepEqual(JSON.parse(one.stdout).suites.map((s: { name: string }) => s.name), ["answers"]);
+    const unknown = cli("--suite", "nope", "--json");
+    assert.equal(unknown.status, 1);
+    const error = JSON.parse(unknown.stdout).error;
+    assert.equal(error.code, "IL8011");
+    assert.match(error.fix, /one of: answers, failing/);
+    rmSync(path.join(root, "evals", "more.eval.ts"));
   });
 
   test("a file without a suite fails with IL8011", () => {

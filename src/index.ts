@@ -90,7 +90,7 @@ export { job, isJob, retryDelayMs } from "./jobs.ts";
 export { cron, isCron } from "./cron.ts";
 export { agent, agentFinished, isAgent, pause } from "./agents.ts";
 export { evalSuite, isEvalSuite, runEvals } from "./evals.ts";
-export type { EvalCase, EvalCaseResult, EvalExpect, EvalReport, EvalSuite, EvalSuiteOptions, EvalSuiteResult, EvalUsage, RunEvalsOptions } from "./evals.ts";
+export type { AgentEvalCase, AgentEvalExpect, EvalAgentRun, EvalApp, EvalCase, EvalCaseResult, EvalExpect, EvalReport, EvalSuite, EvalSuiteOptions, EvalSuiteResult, EvalUsage, RunEvalsOptions } from "./evals.ts";
 export type { AgentApproval, AgentDef, AgentFinished, AgentInput, AgentOptions, AgentRun, AgentRunStatus, AgentSource, AgentStep, AgentToolCall, AgentToolRun, AgentUsage, Agents, AppAgents, ResumeOptions, StartOptions } from "./agents.ts";
 export { event, isEvent, on } from "./events.ts";
 export type { AppEvents, EventDef, EventMessage, EventOptions, EventPayload, Events, EventsConfig, EventTransport, OnDef, PublishedEvent, PublishOptions } from "./events.ts";

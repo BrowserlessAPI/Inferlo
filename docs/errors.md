@@ -331,7 +331,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Invalid pause reason.** `pause(reason)` needs a reason of 1 to 2000 characters that says what the person must decide: `pause("Transfers over 1000 EUR need a second person.")`. See [Pausing from a tool](agents.md#pausing-from-a-tool).
 
 ### IL5053
-**Invalid eval suite.** `evalSuite(name, { cases, model, judge, system, threshold, temperature })` needs a name of lowercase letters, digits and dashes starting with a letter, and 1 to 1000 cases, each with a non-empty `prompt`, a unique `name` if given, and `expect` with at least one check: `exact` (a text), `contains` (a text or an array of texts), `schema` (a `t.*` or Standard Schema) or `judge` (criteria in plain words). `threshold` is a number from 0 to 1. Also raised by `runEvals(ai, suites)` without an AI, with a value that is not a suite, or with two suites of one name. The message names each problem. See [Evals](evals.md).
+**Invalid eval suite.** `evalSuite(name, { cases, model, judge, system, threshold, temperature })` needs a name of lowercase letters, digits and dashes starting with a letter, and 1 to 1000 cases, each with a non-empty `prompt`, a unique `name` if given, and `expect` with at least one check: `exact` (a text), `contains` (a text or an array of texts), `schema` (a `t.*` or Standard Schema) or `judge` (criteria in plain words). `threshold` is a number from 0 to 1. An agent case (`{ agent, input, expect }`) needs an agent made with `agent()`, an input that matches its input schema (and no `prompt` or `system`), and at least one of `tools`, `notTools` (tool names of that agent), `maxSteps` (a whole number of at least 1), `approval` (a tool of that agent, not combined with `exact`, `contains` or `judge`), `exact`, `contains` or `judge`; `schema` is for prompt cases only. Also raised by `runEvals(app, suites)` without an app or AI, with a value that is not a suite, with two suites of one name, or with suites that have agent cases when only an AI is given (pass the app). The message names each problem. See [Evals](evals.md).
 
 ## App configuration (6xxx)
 
@@ -679,7 +679,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Unknown database for `inferlo new`.** `--db` takes `postgres` (the default), `mysql` or `sqlite`: `inferlo new my-app --db sqlite`. See [CLI](cli.md#inferlo-new---db).
 
 ### IL8011
-**No eval suites for `inferlo test --evals`.** The command runs the suites exported by the files `evals/*.eval.ts` in the project, and found no such file, or a file that exports no suite made with `evalSuite()`. Create one: `export default evalSuite("support", { model: "fast", cases: [{ prompt: "...", expect: { contains: "..." } }] })`. See [Evals](evals.md).
+**No eval suites for `inferlo test --evals`.** The command runs the suites exported by the files `evals/*.eval.ts` in the project, and found no such file, or a file that exports no suite made with `evalSuite()`, or `--suite <name>` names no exported suite (the fix lists the names). Create one: `export default evalSuite("support", { model: "fast", cases: [{ prompt: "...", expect: { contains: "..." } }] })`. See [Evals](evals.md).
 
 ## Internal (9xxx)
 

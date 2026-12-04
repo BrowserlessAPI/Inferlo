@@ -216,6 +216,8 @@ export function isFinalError(error: unknown): boolean {
 
 /** What a job handler returns to end its attempt as "waiting" instead of "done". Internal: used by agents. */
 export const JOB_WAITS: unique symbol = Symbol("inferlo.job.waits");
+/** Key of the internal job context builder on app.jobs. Internal: used by evals to run agents outside the queue. */
+export const JOB_CONTEXT: unique symbol = Symbol("inferlo.jobs.context");
 const BASE_DELAY_MS = 10_000;
 const MAX_DELAY_MS = 3_600_000;
 
@@ -710,6 +712,8 @@ export interface JobRuntime {
 
 /** app.jobs plus what the framework tests reach directly. */
 export interface InternalJobs extends AppJobs {
+  /** The context a job's handler gets besides its input (evals run agents with it). Internal. */
+  [JOB_CONTEXT](name: string, id: string, tenantId: string | null): Omit<JobContext<unknown>, "input">;
   /** Queue the job of each cron's latest tick in (from, to]. */
   queueCrons(from: Date, to: Date): Promise<void>;
   /** app.events: publishing queues the jobs subscribed with on(event, job). */
@@ -786,6 +790,7 @@ export function createJobs(list: readonly JobDef[], runtime: JobRuntime, crons: 
     events,
     queueCrons,
     queue: runtime.queue ?? "memory",
+    [JOB_CONTEXT]: (name, id, tenantId) => contextFor(name, id, 1, tenantId),
     async enqueue(j, input, options = {}) {
       const def = registered(j);
       if (options.runAt !== undefined && (!(options.runAt instanceof Date) || Number.isNaN(options.runAt.getTime()))) {
@@ -855,6 +860,13 @@ export function createJobs(list: readonly JobDef[], runtime: JobRuntime, crons: 
   };
   workers.set(jobs, running);
 
+  /** What a job's handler gets besides its input: db and the queues scoped to the tenant, and the app's clients. */
+  function contextFor(name: string, id: string, attempt: number, tenantId: string | null): Omit<JobContext<unknown>, "input"> {
+    const scoped = tenantId ? withTenant({ jobs, events }, tenantId) : { jobs, events };
+    const db = tenantId ? ((runtime.db as unknown as DbHelpers).$tenant(tenantId) as unknown as AppDb) : runtime.db;
+    return { db, ai: runtime.ai, jobs: scoped.jobs, events: scoped.events, cache: runtime.cache, storage: runtime.storage ?? noStorage, mail: runtime.mail ?? noMail, sockets: (runtime.sockets ?? noSockets).forTenant(tenantId), id, attempt, tenantId, audit: runtime.audit({ name, id, tenantId }) };
+  }
+
   async function run(record: JobRecord, now: Date): Promise<keyof RunResult> {
     const started = performance.now();
     const outcome = runtime.tracing ? await runtime.tracing.run(record, (fail) => attempt(record, now, fail)) : await attempt(record, now);
@@ -868,10 +880,7 @@ export function createJobs(list: readonly JobDef[], runtime: JobRuntime, crons: 
     const heartbeat = touch ? setInterval(() => void touch(record.id).catch(() => {}), runtime.heartbeatMs ?? HEARTBEAT_MS) : undefined;
     try {
       if (!def) throw new InferloError("IL6010", `"${record.name}" is not a registered job.`, { fix: "Add the job to createApp({ jobs: [...] }) in the process that runs jobs." });
-      const tenantId = record.tenantId ?? null;
-      const scoped = tenantId ? withTenant({ jobs, events }, tenantId) : { jobs, events };
-      const db = tenantId ? ((runtime.db as unknown as DbHelpers).$tenant(tenantId) as unknown as AppDb) : runtime.db;
-      const outcome = await def.handler({ input: parse(def, record.input), db, ai: runtime.ai, jobs: scoped.jobs, events: scoped.events, cache: runtime.cache, storage: runtime.storage ?? noStorage, mail: runtime.mail ?? noMail, sockets: (runtime.sockets ?? noSockets).forTenant(tenantId), id: record.id, attempt: record.attempts, tenantId, audit: runtime.audit({ name: record.name, id: record.id, tenantId }) });
+      const outcome = await def.handler({ input: parse(def, record.input), ...contextFor(record.name, record.id, record.attempts, record.tenantId ?? null) });
       // A job that waits (an agent run stopped for approval) finished its attempt; it counts as done here.
       await runtime.store.update(record.id, { status: outcome === JOB_WAITS ? "waiting" : "done" });
       return "done";

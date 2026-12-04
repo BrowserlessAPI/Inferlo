@@ -26,7 +26,7 @@ Commands:
   check                    Typecheck, load the app and run tests
   test [--evals]           Run the project's tests (npm test); with --evals, run evals/*.eval.ts against the app's
                            AI models and report pass rate, tokens and cost (exit code 1 below a suite's threshold;
-                           --model <alias> runs every suite on another model)
+                           --model <alias> runs every suite on another model, --suite <name> runs one suite)
   db push [--dry-run]      Create missing tables, columns and indexes
   db migrate [name]        Write migrations/NNNN_name.sql for model changes (--dry-run to preview,
                            --allow-drop to include drops of tables, columns and indexes,
@@ -61,7 +61,7 @@ function parseArgs(argv: string[]): Args {
     } else if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
       if (v !== undefined) out.flags[k] = v;
-      else if (argv[i + 1] && !argv[i + 1]!.startsWith("--") && ["entry", "out", "db", "model"].includes(k)) out.flags[k] = argv[++i]!;
+      else if (argv[i + 1] && !argv[i + 1]!.startsWith("--") && ["entry", "out", "db", "model", "suite"].includes(k)) out.flags[k] = argv[++i]!;
       else out.flags[k] = true;
     } else out._.push(a);
   }
@@ -363,9 +363,19 @@ async function cmdTest(args: Args) {
     for (const suite of found) if (!suites.includes(suite)) suites.push(suite);
   }
   if (typeof args.flags.model === "string" && !args.flags.model) throw new InferloError("IL8011", "--model needs an alias or provider:model.", { fix: "Run inferlo test --evals --model smart." });
+  let selected = suites;
+  if (args.flags.suite !== undefined) {
+    const wanted = typeof args.flags.suite === "string" ? args.flags.suite : "";
+    selected = suites.filter((s) => s.name === wanted);
+    if (!wanted || !selected.length) {
+      throw new InferloError("IL8011", wanted ? `No eval suite is named "${wanted}".` : "--suite needs a suite name.", {
+        fix: `Run inferlo test --evals --suite <name> with one of: ${suites.map((s) => s.name).join(", ")}.`,
+      });
+    }
+  }
   const app = await loadApp(args);
   try {
-    const report = await runEvals(app.ai, suites, {
+    const report = await runEvals(app, selected, {
       ...(typeof args.flags.model === "string" ? { model: args.flags.model } : {}),
       onCase: json ? undefined : (suite, c) => console.log(`${c.passed ? "pass" : "FAIL"}  ${suite} ${c.name}${c.failures.length ? `: ${c.failures.join("; ")}` : ""}`),
     });
