@@ -303,6 +303,8 @@ mockProvider({
 
 `agent()` runs a model that calls tools as a background job whose every step is stored, so a run continues after a restart, can wait for a person to approve a tool call, and publishes `agent.finished` when it ends. See [Durable agents](agents.md).
 
+To check how well models answer your prompts, and catch regressions when a prompt or model changes, write eval suites and run `inferlo test --evals`. See [Evals](evals.md).
+
 ## Streaming
 
 ```ts

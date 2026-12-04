@@ -51,7 +51,8 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Durable agents part 1c-2c-1: an `agent.finished` event (`agentFinished`, subscribed with `on()`) and an agents docs page of its own (docs/agents.md)
 - [x] Durable agents part 1c-2c-2: a `templates/app` example (an agent with a route that starts it, a status route and a test) and more benchmark tasks (approval routes, tenant-scoped runs)
 - [x] Durable agents part 2: tools of a durable agent get the run's context (`ctx.db` scoped to the run's tenant, `ctx.jobs`, `ctx.events`, `ctx.cache`, the run id and `for`), so tools can read and change app data without module-level clients; function tools in `ai.generate` keep their current context
-- [ ] Evals part 1: `inferlo test --evals` runs `evals/*.eval.ts` cases (prompt or agent input, expected output checks: exact, contains, schema, a judge model) against the configured models and reports pass rate, tokens and cost, with a non-zero exit code below a threshold for CI
+- [x] Evals part 1a: `inferlo test --evals` runs `evals/*.eval.ts` suites (`evalSuite(name, { model, judge, threshold, cases })`, prompt cases with exact, contains, schema and judge-model checks) against the app's models and reports pass rate, tokens and cost, with exit code 1 below a suite's threshold for CI; `runEvals(ai, suites)` in code
+- [ ] Evals part 1b: agent input cases (`{ agent, input, expect }` runs a durable agent to its end in memory and checks its output, steps and tool calls, for example `expect: { tools: ["lookupOrder"] }`), and `--suite <name>` to run one suite
 
 ### Enterprise readiness (top priority, alongside integrations)
 
@@ -198,7 +199,7 @@ Inferlo's AI features should work inside every popular TypeScript backend framew
 ## AI depth
 
 - [x] Durable agents: `agent(...)` runs as a resumable workflow with pause for human approval (parts 1a to 1c-2c-2)
-- [ ] Evals: `inferlo test --evals` runs prompt test cases against real models and reports pass rate and cost (part 1 is in "Next up")
+- [ ] Evals: `inferlo test --evals` runs prompt test cases against real models and reports pass rate and cost (part 1a done; part 1b is in "Next up")
 - [ ] Audio: speech-to-text and text-to-speech through providers that support it
 
 ## Production essentials

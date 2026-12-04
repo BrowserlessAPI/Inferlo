@@ -16,6 +16,7 @@
     "db:push": "inferlo db push",
     "db:migrate": "inferlo db migrate",
     "test": "node --test \"test/**/*.test.ts\"",
+    "evals": "inferlo test --evals",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

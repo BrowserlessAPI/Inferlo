@@ -125,6 +125,7 @@ npm install @browserlessapi/inferlo
 - [Auth](docs/auth.md)
 - [AI](docs/ai.md)
 - [Durable agents](docs/agents.md)
+- [Evals](docs/evals.md)
 - [Modules](docs/modules.md)
 - [Service-to-service calls](docs/services.md)
 - [Caching](docs/caching.md)
@@ -199,6 +200,7 @@ src/
   server.ts        starts the HTTP server and runs background jobs and agent runs
 test/notes.test.ts
 test/reviews.test.ts
+evals/review-note.eval.ts  prompt test cases against real models: npm run evals (see docs/evals.md)
 AGENTS.md          rules for AI coding agents
 ```
 
@@ -1941,6 +1943,8 @@ mockProvider({
 
 `agent()` runs a model that calls tools as a background job whose every step is stored, so a run continues after a restart, can wait for a person to approve a tool call, and publishes `agent.finished` when it ends. See [Durable agents](agents.md).
 
+To check how well models answer your prompts, and catch regressions when a prompt or model changes, write eval suites and run `inferlo test --evals`. See [Evals](evals.md).
+
 ## Streaming
 
 ```ts
@@ -2353,6 +2357,75 @@ const { id } = await app.agents.start(support, { question: "Refund it", orderId 
 await app.jobs.runDue();
 assert.equal((await app.agents.get(id))!.output, "Refunded.");
 ```
+
+---
+
+# Evals
+
+Tests check your code; evals check how well a model does your prompts. An eval suite is a list of prompts with what a good answer looks like. `inferlo test --evals` runs every suite against the app's real models and reports the pass rate, tokens and cost, and exits with code 1 when a suite is below its threshold, so CI catches a prompt change or a model upgrade that makes answers worse.
+
+```ts
+// evals/support.eval.ts
+import { evalSuite, t } from "@browserlessapi/inferlo";
+
+export default evalSuite("support", {
+  model: "fast", // an alias from src/app.ts
+  judge: "smart", // the model that grades judge checks (default: model)
+  system: "You answer customer support tickets in one or two sentences.",
+  threshold: 0.9, // at least 90% of the cases must pass (default 1: all of them)
+  cases: [
+    { name: "order number", prompt: "Where is my parcel? Order 4417.", expect: { contains: "4417" } },
+    { name: "yes or no", prompt: "Can I pay by invoice? Answer yes or no.", system: "Answer with one lowercase word.", expect: { exact: "yes" } },
+    { name: "intent", prompt: "Classify: I want my money back.", expect: { schema: t.object({ intent: t.enum(["refund", "delivery", "other"]) }) } },
+    { name: "tone", prompt: "Your app deleted my notes!", expect: { judge: "Apologises, and does not promise to restore the notes." } },
+  ],
+});
+```
+
+```bash
+npx inferlo test --evals                # every evals/*.eval.ts, on each suite's model
+npx inferlo test --evals --model smart  # the same suites on another model, to compare
+npx inferlo test --evals --json         # the report as JSON, for CI dashboards
+```
+
+```
+pass  support order number
+pass  support yes or no
+pass  support intent
+FAIL  support tone: judge: Promises to restore the notes.
+
+FAIL  support (fast): 3/4 passed (75%, threshold 90%), 812 input + 164 output tokens, $0.0009
+
+3/4 cases passed (75%), 812 input + 164 output tokens, $0.0009.
+Eval suites below their threshold: support.
+```
+
+- **Suites.** `evalSuite(name, { cases, model, judge, system, threshold, temperature })` is a plain value; export it from a file in `evals/` named `*.eval.ts` (default or named exports, several per file). The name is lowercase letters, digits and dashes, unique across the files. Invalid suites raise IL5053, naming each problem.
+- **Cases** have a `prompt`, an optional `name` (default `#1`, `#2`, ...) and `system`, and `expect` with at least one check. Every check given must pass:
+  - `exact`: the answer, trimmed, is exactly this text.
+  - `contains`: the answer contains this text, or each text of an array (case-sensitive).
+  - `schema`: the case asks for structured output with this schema (`t.*`, or Zod, ArkType or Valibot as in `ai.generate({ output })`); it passes when the model's answer matches. The answer in the report is the object as JSON, which `exact` and `contains` then check.
+  - `judge`: criteria in plain words. The judge model reads the question, the answer and the criteria and answers pass or fail with a reason, which the report shows. Judge calls run at temperature 0 and their tokens and cost are counted with the case.
+- **Models.** Cases run through the app's AI (`ai` in `src/app.ts`): aliases, fallback, guardrails and pricing apply, and `.env` is read first for provider keys. `--model <alias>` runs every suite on that model instead of its own; judge calls keep the suite's `judge`.
+- **Threshold.** `threshold` (0 to 1, default 1) is the lowest pass rate a suite may have; it is counted in whole cases, so 0.9 with 9 of 10 passing passes. The command exits with code 1 when any suite is below it.
+- **Failures** never stop the run: a model call that fails (a provider error, an answer that never matched its schema) fails its case with the reason, and the next case runs. Cases run one after another, so provider rate limits are not hit in bursts.
+- **Cost.** Evals call real models and cost money. Keep suites small (tens of cases), run them in CI when prompts, aliases or models change rather than on every commit, and configure `pricing` so the report shows the cost.
+- **No eval files**, or a file in `evals/` that exports no suite, is IL8011.
+
+## In code
+
+`runEvals(ai, suites, { model, onCase, signal })` runs suites with any AI (`app.ai`, or `createAI()` from `@browserlessapi/inferlo/ai` outside an app) and returns the report the CLI prints with `--json`:
+
+```ts
+import { runEvals } from "@browserlessapi/inferlo";
+import support from "../evals/support.eval.ts";
+
+const report = await runEvals(app.ai, [support]);
+// { ok, passed, total, rate, usage: { inputTokens, outputTokens, cost },
+//   suites: [{ name, model, passed, total, rate, threshold, ok, usage, cases: [{ name, passed, answer, failures, usage, durationMs }] }] }
+```
+
+In unit tests, run evals against `mockProvider()` to test the suites themselves; real models belong in `inferlo test --evals`.
 
 ---
 
@@ -3625,6 +3698,7 @@ inferlo dev                    Run src/server.ts and restart on changes
 inferlo worker                 Run background jobs from the database queue until SIGTERM or Ctrl+C
 inferlo describe [--json]      App map: models, routes, auth, AI
 inferlo check [--json]         Typecheck, load the app, run tests
+inferlo test [--evals]         Run the tests (npm test); --evals runs evals/*.eval.ts against the app's models (--model alias to compare)
 inferlo db push [--dry-run]    Create missing tables, columns and indexes
 inferlo db migrate [name]      Write migrations/NNNN_name.sql for model changes (--dry-run to preview, --allow-drop to include drops, --allow-change to include type, default, required, enum value and reference changes, --rename old=new for each renamed table or column)
 inferlo db migrate --apply     Run pending migration files
@@ -3670,6 +3744,10 @@ Agents should run this after every change and not stop until `ok` is `true`.
 ```
 
 `file` is `null` when nothing changed or with `--dry-run`. `drops` lists the drops in the file (only with `--allow-drop`), e.g. `["drop column tasks.notes"]`, and `changes` lists the column changes (only with `--allow-change`), e.g. `["change column tasks.done (default false -> none)"]`, and `renames` the renames (only with `--rename`), e.g. `["rename column tasks.color -> tasks.colour"]`. `inferlo db migrate --apply --json` prints `{ "ok": true, "applied": ["0002_add_due_dates"], "edited": [] }`. `edited` lists migrations that were applied earlier but whose file has changed since (warning IL4018); they are not run again. See [Migrations](database.md#migrations).
+
+## inferlo test --evals
+
+`inferlo test` runs the project's tests (`npm test`). `inferlo test --evals` loads the app (reading `.env` first), runs every eval suite exported by `evals/*.eval.ts` against the app's AI models, prints each case and a summary per suite with its pass rate, tokens and cost, and exits with code 1 when a suite is below its `threshold`. `--model <alias>` runs every suite on another model. With `--json` it prints the report: `{ ok, passed, total, rate, usage, suites: [...] }`. No eval files, or a file without a suite, is IL8011. See [Evals](evals.md).
 
 ## inferlo worker
 
@@ -7645,6 +7723,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL5052
 **Invalid pause reason.** `pause(reason)` needs a reason of 1 to 2000 characters that says what the person must decide: `pause("Transfers over 1000 EUR need a second person.")`. See [Pausing from a tool](agents.md#pausing-from-a-tool).
 
+### IL5053
+**Invalid eval suite.** `evalSuite(name, { cases, model, judge, system, threshold, temperature })` needs a name of lowercase letters, digits and dashes starting with a letter, and 1 to 1000 cases, each with a non-empty `prompt`, a unique `name` if given, and `expect` with at least one check: `exact` (a text), `contains` (a text or an array of texts), `schema` (a `t.*` or Standard Schema) or `judge` (criteria in plain words). `threshold` is a number from 0 to 1. Also raised by `runEvals(ai, suites)` without an AI, with a value that is not a suite, or with two suites of one name. The message names each problem. See [Evals](evals.md).
+
 ## App configuration (6xxx)
 
 ### IL6001
@@ -7989,6 +8070,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL8010
 **Unknown database for `inferlo new`.** `--db` takes `postgres` (the default), `mysql` or `sqlite`: `inferlo new my-app --db sqlite`. See [CLI](cli.md#inferlo-new---db).
+
+### IL8011
+**No eval suites for `inferlo test --evals`.** The command runs the suites exported by the files `evals/*.eval.ts` in the project, and found no such file, or a file that exports no suite made with `evalSuite()`. Create one: `export default evalSuite("support", { model: "fast", cases: [{ prompt: "...", expect: { contains: "..." } }] })`. See [Evals](evals.md).
 
 ## Internal (9xxx)
 

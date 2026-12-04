@@ -35,6 +35,7 @@ src/
   server.ts        starts the HTTP server and runs background jobs and agent runs
 test/notes.test.ts
 test/reviews.test.ts
+evals/review-note.eval.ts  prompt test cases against real models: npm run evals (see docs/evals.md)
 AGENTS.md          rules for AI coding agents
 ```
 

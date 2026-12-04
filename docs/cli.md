@@ -6,6 +6,7 @@ inferlo dev                    Run src/server.ts and restart on changes
 inferlo worker                 Run background jobs from the database queue until SIGTERM or Ctrl+C
 inferlo describe [--json]      App map: models, routes, auth, AI
 inferlo check [--json]         Typecheck, load the app, run tests
+inferlo test [--evals]         Run the tests (npm test); --evals runs evals/*.eval.ts against the app's models (--model alias to compare)
 inferlo db push [--dry-run]    Create missing tables, columns and indexes
 inferlo db migrate [name]      Write migrations/NNNN_name.sql for model changes (--dry-run to preview, --allow-drop to include drops, --allow-change to include type, default, required, enum value and reference changes, --rename old=new for each renamed table or column)
 inferlo db migrate --apply     Run pending migration files
@@ -51,6 +52,10 @@ Agents should run this after every change and not stop until `ok` is `true`.
 ```
 
 `file` is `null` when nothing changed or with `--dry-run`. `drops` lists the drops in the file (only with `--allow-drop`), e.g. `["drop column tasks.notes"]`, and `changes` lists the column changes (only with `--allow-change`), e.g. `["change column tasks.done (default false -> none)"]`, and `renames` the renames (only with `--rename`), e.g. `["rename column tasks.color -> tasks.colour"]`. `inferlo db migrate --apply --json` prints `{ "ok": true, "applied": ["0002_add_due_dates"], "edited": [] }`. `edited` lists migrations that were applied earlier but whose file has changed since (warning IL4018); they are not run again. See [Migrations](database.md#migrations).
+
+## inferlo test --evals
+
+`inferlo test` runs the project's tests (`npm test`). `inferlo test --evals` loads the app (reading `.env` first), runs every eval suite exported by `evals/*.eval.ts` against the app's AI models, prints each case and a summary per suite with its pass rate, tokens and cost, and exits with code 1 when a suite is below its `threshold`. `--model <alias>` runs every suite on another model. With `--json` it prints the report: `{ ok, passed, total, rate, usage, suites: [...] }`. No eval files, or a file without a suite, is IL8011. See [Evals](evals.md).
 
 ## inferlo worker
 

@@ -1,0 +1,4 @@
+{
+  "title": "An eval suite for a classification prompt",
+  "prompt": "Add an Inferlo eval suite in evals/triage.eval.ts named \"triage\" that runs on the model alias \"fast\" with the system message \"Classify the support ticket.\". It has three cases: the prompt \"My card was charged twice\" must produce structured output { category: \"billing\" | \"bug\" | \"other\" }, the prompt \"Reply with the word ok\" must answer exactly \"ok\", and the prompt \"The app crashes when I log in\" must be judged by the model \"Says the ticket is about a bug.\". At least two of the three cases must pass for the suite to pass. Use Inferlo's built-in eval support so `inferlo test --evals` runs it."
+}

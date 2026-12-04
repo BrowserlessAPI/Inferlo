@@ -12,6 +12,7 @@ import { InferloError } from "../errors.ts";
 import { INFERLO_VERSION } from "../describe.ts";
 import { applyMigrations, planMigration } from "../db/migrate.ts";
 import { parsePromptFile, promptsModule } from "../prompt.ts";
+import { isEvalSuite, runEvals, type EvalSuite } from "../evals.ts";
 
 const HELP = `inferlo ${INFERLO_VERSION}
 
@@ -23,6 +24,9 @@ Commands:
   worker                   Run background jobs from the database queue until SIGTERM or Ctrl+C
   describe                 Print the app map: routes, models, auth, AI
   check                    Typecheck, load the app and run tests
+  test [--evals]           Run the project's tests (npm test); with --evals, run evals/*.eval.ts against the app's
+                           AI models and report pass rate, tokens and cost (exit code 1 below a suite's threshold;
+                           --model <alias> runs every suite on another model)
   db push [--dry-run]      Create missing tables, columns and indexes
   db migrate [name]        Write migrations/NNNN_name.sql for model changes (--dry-run to preview,
                            --allow-drop to include drops of tables, columns and indexes,
@@ -57,7 +61,7 @@ function parseArgs(argv: string[]): Args {
     } else if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
       if (v !== undefined) out.flags[k] = v;
-      else if (argv[i + 1] && !argv[i + 1]!.startsWith("--") && ["entry", "out", "db"].includes(k)) out.flags[k] = argv[++i]!;
+      else if (argv[i + 1] && !argv[i + 1]!.startsWith("--") && ["entry", "out", "db", "model"].includes(k)) out.flags[k] = argv[++i]!;
       else out.flags[k] = true;
     } else out._.push(a);
   }
@@ -329,6 +333,57 @@ async function cmdCheck(args: Args) {
     console.log(ok ? "\nAll checks passed." : "\nChecks failed.");
   }
   process.exitCode = ok ? 0 : 1;
+}
+
+async function cmdTest(args: Args) {
+  if (!args.flags.evals) {
+    const { code } = await run("npm", ["test"]);
+    process.exitCode = code;
+    return;
+  }
+  const json = Boolean(args.flags.json);
+  // Like inferlo worker: provider keys usually come from .env. Variables already set win.
+  const envFile = path.join(cwd, ".env");
+  const loadEnvFile = (process as { loadEnvFile?: (file: string) => void }).loadEnvFile;
+  if (existsSync(envFile) && typeof loadEnvFile === "function") loadEnvFile(envFile);
+  const dir = path.join(cwd, "evals");
+  const files = existsSync(dir) ? (await readdir(dir)).filter((f) => /\.eval\.(ts|mts|js|mjs)$/.test(f)).sort() : [];
+  if (!files.length) {
+    throw new InferloError("IL8011", "No eval files: inferlo test --evals runs evals/*.eval.ts, and there are none.", {
+      fix: 'Create evals/summarize.eval.ts with export default evalSuite("summarize", { model: "fast", cases: [{ prompt: "...", expect: { contains: "..." } }] }).',
+    });
+  }
+  const suites: EvalSuite[] = [];
+  for (const file of files) {
+    const mod = (await import(pathToFileURL(path.join(dir, file)).href)) as Record<string, unknown>;
+    const found = Object.values(mod).filter(isEvalSuite);
+    if (!found.length) {
+      throw new InferloError("IL8011", `evals/${file} exports no eval suite.`, { fix: 'Export one: export default evalSuite("name", { cases: [...] }).' });
+    }
+    for (const suite of found) if (!suites.includes(suite)) suites.push(suite);
+  }
+  if (typeof args.flags.model === "string" && !args.flags.model) throw new InferloError("IL8011", "--model needs an alias or provider:model.", { fix: "Run inferlo test --evals --model smart." });
+  const app = await loadApp(args);
+  try {
+    const report = await runEvals(app.ai, suites, {
+      ...(typeof args.flags.model === "string" ? { model: args.flags.model } : {}),
+      onCase: json ? undefined : (suite, c) => console.log(`${c.passed ? "pass" : "FAIL"}  ${suite} ${c.name}${c.failures.length ? `: ${c.failures.join("; ")}` : ""}`),
+    });
+    const percent = (n: number) => `${Math.round(n * 1000) / 10}%`;
+    const usage = (u: { inputTokens: number; outputTokens: number; cost: number }) => `${u.inputTokens} input + ${u.outputTokens} output tokens, $${u.cost.toFixed(4)}`;
+    print(report, json, () =>
+      [
+        "",
+        ...report.suites.map((s) => `${s.ok ? "ok  " : "FAIL"}  ${s.name} (${s.model}): ${s.passed}/${s.total} passed (${percent(s.rate)}, threshold ${percent(s.threshold)}), ${usage(s.usage)}`),
+        "",
+        `${report.passed}/${report.total} cases passed (${percent(report.rate)}), ${usage(report.usage)}.`,
+        report.ok ? "All eval suites reached their threshold." : "Eval suites below their threshold: " + report.suites.filter((s) => !s.ok).map((s) => s.name).join(", ") + ".",
+      ].join("\n"),
+    );
+    process.exitCode = report.ok ? 0 : 1;
+  } finally {
+    await app.db?.$close?.();
+  }
 }
 
 async function cmdDev(args: Args) {
@@ -621,6 +676,8 @@ async function main() {
         return await cmdDescribe(args);
       case "check":
         return await cmdCheck(args);
+      case "test":
+        return await cmdTest(args);
       case "db":
         return await cmdDb(args);
       case "openapi":
