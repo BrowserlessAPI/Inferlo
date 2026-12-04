@@ -1868,7 +1868,9 @@ jobs:
       - run: bun --version
       - name: bun install
         run: for attempt in 1 2 3; do timeout --kill-after=20 180 bun install && exit 0; echo "bun install attempt $attempt failed or stalled"; done; exit 1
-      - run: bun test test/
+      # Paths, not a filter: "bun test test/" also matches the benchmark solutions under bench/tasks/*/solution/test/,
+      # which only run inside a generated project.
+      - run: bun test ./test/ ./examples/ ./templates/
 
   deno:
     name: Deno ${{ matrix.deno }}

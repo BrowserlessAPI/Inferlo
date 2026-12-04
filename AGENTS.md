@@ -130,7 +130,7 @@ Rules:
 ```bash
 npm run typecheck                    # framework + examples
 npm test                             # node:test, includes examples
-bun test test/                       # Bun compatibility
+npm run test:bun                     # Bun compatibility (bun test ./test/ ./examples/ ./templates/)
 npm run test:deno                    # Deno compatibility (needs deno on PATH)
 INFERLO_TEST_DATABASE_URL=postgres://... npm test   # PostgreSQL adapter tests
 npm run build                        # emits dist/
