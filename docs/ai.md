@@ -474,6 +474,29 @@ export const addVoiceNote = route
 - The result is `{ text, usage, durationSeconds }`. `usage` has `kind: "transcribe"` and goes through `onUsage`, budgets (`for`), Prometheus metrics and tracing (a `transcription` span) like other calls. The GPT-4o transcription models report tokens, so `pricing` gives the cost; `whisper-1` reports the length in seconds (`durationSeconds`) and no tokens.
 - In tests, `mockProvider()` returns the audio's bytes read as text, so `new File(["Call the plumber"], "note.ogg", { type: "audio/ogg" })` transcribes to "Call the plumber"; pass `mockProvider({ respond, transcribe: (request) => "..." })` to answer differently.
 
+## Text to speech
+
+`ai.speak` reads text aloud: answers for a voice assistant, notifications, accessibility. It works with OpenAI (`gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`) and any OpenAI-compatible server with `/audio/speech` (a local Kokoro or Piper server), through aliases with fallback.
+
+```ts
+// src/app.ts: models: { speech: "openai:gpt-4o-mini-tts", ... }
+
+// src/routes/read-aloud.ts: the browser plays the answer as it arrives (<audio src> or fetch + MediaSource)
+export const readAloud = route
+  .post("/notes/:id/audio", { params: t.object({ id: t.uuid() }), rateLimit: { max: 30, per: "hour" } })
+  .handle(async ({ params, ai, db, user }) => {
+    const note = await db.notes.findOne({ id: params.id, ownerId: user.id });
+    if (!note) throw httpError(404, "Note not found");
+    const speech = await ai.speak({ text: note.body.slice(0, 4096), voice: "coral", instructions: "Calm and clear.", for: user.id }); // uses the "speech" alias
+    return speech.toResponse();
+  });
+```
+
+- **Options.** `text` (1 to 4096 characters: split longer texts), `voice` (the provider's voice name, default `"alloy"`), `format` (`"mp3"` by default, `"wav"`, `"opus"`, `"aac"`, `"flac"` or `"pcm"`: raw 24 kHz 16-bit samples), `instructions` (how to speak, for models that take them), `speed` (0.25 to 4), `model` (default: the alias `speech`) and `for`. Invalid options raise IL5055 before any call; a provider without text to speech (Anthropic, Gemini, Bedrock) raises IL5005.
+- **The result** streams: `toResponse(init)` answers with the audio as it arrives, with its `Content-Type` and `Cache-Control: no-store` (the init's status and headers win, for example `content-disposition`); `await speech.blob()` reads it whole, for `storage.put("greetings/42.mp3", await speech.blob())`; `speech.body` is the `ReadableStream`. Read the audio once, one of these ways. `speech.mediaType` is its media type.
+- **Usage** has `kind: "speak"` and goes through `onUsage`, budgets, metrics and tracing (a `speech` span). OpenAI reports no tokens for speech, so the cost is 0; providers that report tokens get a cost from `pricing`.
+- In tests, `mockProvider()` answers with the text's bytes as the audio, so `await (await ai.speak({ text: "Hi" })).blob()` reads back "Hi"; pass `mockProvider({ respond, speak: (request) => bytes })` to answer differently.
+
 ## Retrieval (RAG)
 
 `rag(table, { ai })` answers questions from your own documents: `add` splits a document into chunks, embeds them in one `ai.embed` call and stores one row per chunk; `search` embeds the question and returns the closest chunks, ready for a prompt.

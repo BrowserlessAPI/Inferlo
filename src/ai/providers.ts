@@ -95,7 +95,37 @@ export interface Provider {
   embed?(request: { model: string; input: string[]; signal?: AbortSignal }): Promise<{ embeddings: number[][]; usage: ProviderUsage }>;
   /** Speech to text: the audio file's text (ai.transcribe). */
   transcribe?(request: TranscribeRequest): Promise<{ text: string; usage: ProviderUsage; durationSeconds?: number }>;
+  /** Text to speech: the audio as a stream (ai.speak). Throws before returning when the provider refuses the call. */
+  speak?(request: SpeakRequest): Promise<{ body: ReadableStream<Uint8Array>; mediaType: string; usage: ProviderUsage }>;
 }
+
+/** Audio formats of ai.speak. */
+export type SpeechFormat = "mp3" | "wav" | "opus" | "aac" | "flac" | "pcm";
+
+/** What a provider gets for ai.speak. */
+export interface SpeakRequest {
+  model: string;
+  /** The words to say. */
+  text: string;
+  /** The provider's voice name ("alloy", "coral"). */
+  voice: string;
+  format: SpeechFormat;
+  /** How to speak ("Calm and friendly"), for models that take instructions. */
+  instructions?: string;
+  /** 0.25 to 4, 1 is normal. */
+  speed?: number;
+  signal?: AbortSignal;
+}
+
+/** Media type of each ai.speak format. pcm is raw 24 kHz 16-bit little-endian mono samples. */
+export const SPEECH_MEDIA_TYPES: Record<SpeechFormat, string> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  opus: "audio/ogg",
+  aac: "audio/aac",
+  flac: "audio/flac",
+  pcm: "audio/pcm",
+};
 
 /** What a provider gets for ai.transcribe: the audio as a Blob with a file name whose extension names the format. */
 export interface TranscribeRequest {
@@ -265,6 +295,14 @@ function chatCompletions(options: OpenAICompatibleOptions, variant: ChatCompleti
       const data = (await response.json()) as { text?: string; usage?: { type?: string; input_tokens?: number; output_tokens?: number; seconds?: number } };
       const usage = data.usage?.type === "tokens" ? { inputTokens: data.usage.input_tokens ?? 0, outputTokens: data.usage.output_tokens ?? 0 } : { inputTokens: 0, outputTokens: 0 };
       return { text: data.text ?? "", usage, ...(typeof data.usage?.seconds === "number" ? { durationSeconds: data.usage.seconds } : {}) };
+    },
+    async speak({ model, text, voice, format, instructions, speed, signal }) {
+      const payload: Record<string, unknown> = { model, input: text, voice, response_format: format };
+      if (instructions) payload.instructions = instructions;
+      if (speed !== undefined) payload.speed = speed;
+      const response = await post(name, fetchImpl, `${base}/audio/speech`, await headersFor(), payload, signal);
+      if (!response.body) throw new ProviderError(name, 0, "the answer has no audio");
+      return { body: response.body, mediaType: SPEECH_MEDIA_TYPES[format], usage: { inputTokens: 0, outputTokens: 0 } };
     },
     async embed({ model, input, signal }) {
       const response = await post(name, fetchImpl, `${base}/embeddings`, await headersFor(), { model, input }, signal);
@@ -612,6 +650,8 @@ export function mockProvider(options: {
   respond: (request: ProviderRequest) => MockReply | Promise<MockReply>;
   /** The text of ai.transcribe calls. Default: the audio's bytes read as UTF-8 text, so a test passes the words as the audio. */
   transcribe?: (request: TranscribeRequest) => string | Promise<string>;
+  /** The audio of ai.speak calls. Default: the text's UTF-8 bytes, so a test reads the words back from the audio. */
+  speak?: (request: SpeakRequest) => Uint8Array | string | Promise<Uint8Array | string>;
 }): Provider & { calls: ProviderRequest[] } {
   const calls: ProviderRequest[] = [];
   const tokens = (s: string) => Math.ceil(s.length / 4);
@@ -631,6 +671,11 @@ export function mockProvider(options: {
       for (const part of text.match(/.{1,8}/gs) ?? []) yield part;
       yield { usage };
       if (toolCalls?.length) yield { toolCalls };
+    },
+    async speak(r) {
+      const audio = options.speak ? await options.speak(r) : r.text;
+      const bytes = typeof audio === "string" ? new TextEncoder().encode(audio) : audio;
+      return { body: new Blob([bytes as BlobPart]).stream(), mediaType: SPEECH_MEDIA_TYPES[r.format], usage: { inputTokens: tokens(r.text), outputTokens: 0 } };
     },
     async transcribe(r) {
       const text = options.transcribe ? await options.transcribe(r) : new TextDecoder().decode(await r.audio.arrayBuffer());

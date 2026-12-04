@@ -18,7 +18,7 @@ import { createRedactor, secretsOf } from "../redact.ts";
 import type { Cache } from "../cache.ts";
 import { checkTracing, clientTracing, type OtelSpan, type TracingConfig } from "../tracing.ts";
 import { answerBlocked, checkGuardrails, checkGuardrailsConfig, guardedMaxTokens, guardInput, mergeGuardrails, streamGuard, withheld, type Guardrails } from "./guardrails.ts";
-import { ProviderError, imageData, type Image, type Message, type Provider, type ProviderUsage, type ToolCall, type ToolSpec } from "./providers.ts";
+import { ProviderError, imageData, type Image, type Message, type Provider, type ProviderUsage, type SpeakRequest, type SpeechFormat, type ToolCall, type ToolSpec } from "./providers.ts";
 
 export * from "./providers.ts";
 export type { Guardrails, PiiKind } from "./guardrails.ts";
@@ -44,7 +44,7 @@ export interface Usage {
   cost: number;
   /** Who to bill: the userId / tenant you passed as `for`. */
   for?: string;
-  kind: "generate" | "stream" | "embed" | "transcribe";
+  kind: "generate" | "stream" | "embed" | "transcribe" | "speak";
   durationMs: number;
   /** The prompt file that made the call ("summarize-ticket@2"), when the options came from prompt.render(). */
   prompt?: string;
@@ -212,6 +212,7 @@ export function bindTools(ai: AI, runner: ToolRunner, describe: (route: RouteDef
   bound.stream = (options) => ai.stream.call(bound, withSignal(options));
   bound.embed = (options) => ai.embed.call(bound, withSignal(options));
   bound.transcribe = (options) => ai.transcribe.call(bound, withSignal(options));
+  bound.speak = (options) => ai.speak.call(bound, withSignal(options));
   const call = modelCalls.get(ai);
   if (call) modelCalls.set(bound, (options) => call(withSignal(options)));
   return bound;
@@ -281,6 +282,38 @@ export interface TranscribeResult {
   durationSeconds?: number;
 }
 
+/** ai.speak options. */
+export interface SpeakOptions {
+  /** Alias or "provider:model" ("openai:gpt-4o-mini-tts"). Default: the alias "speech". */
+  model?: string;
+  /** The words to say, 1 to 4096 characters. */
+  text: string;
+  /** The provider's voice ("alloy", "coral", "verse"). Default "alloy". */
+  voice?: string;
+  /** Audio format. Default "mp3". pcm is raw 24 kHz 16-bit little-endian samples. */
+  format?: SpeechFormat;
+  /** How to speak ("Calm, friendly, slightly slow"), for models that take instructions (gpt-4o-mini-tts). */
+  instructions?: string;
+  /** 0.25 to 4. Default: the provider's (1). */
+  speed?: number;
+  /** Who to bill: usage is recorded for this user or tenant, and budgets apply. */
+  for?: string;
+  signal?: AbortSignal;
+}
+
+export interface SpeechResult {
+  /** The audio as it arrives. Read it once: through body, blob() or toResponse(). */
+  readonly body: ReadableStream<Uint8Array>;
+  /** "audio/mpeg" for mp3, "audio/wav", "audio/ogg" (opus), "audio/aac", "audio/flac" or "audio/pcm". */
+  readonly mediaType: string;
+  /** The model that answered. Providers report no tokens for speech, so cost is 0 unless the provider reports them. */
+  readonly usage: Usage;
+  /** The whole audio, for storage.put(key, await speech.blob()). */
+  blob(): Promise<Blob>;
+  /** A streaming Response with the audio's Content-Type (and the init's status and headers). */
+  toResponse(init?: ResponseInit): Response;
+}
+
 export interface AI {
   generate<O extends AnySchema | StandardSchema | undefined = undefined>(options: GenerateOptions<O>): Promise<GenerateResult<O extends undefined ? undefined : InferOutput<O>>>;
   stream(options: StreamOptions): StreamResult;
@@ -290,6 +323,11 @@ export interface AI {
    * { text, usage }. audio is a File or Blob (an upload from t.file()), or bytes with mediaType, up to 25 MiB.
    */
   transcribe(options: TranscribeOptions): Promise<TranscribeResult>;
+  /**
+   * Text to speech: const speech = await ai.speak({ model: "speech", text, voice: "coral" }); return speech.toResponse()
+   * streams the audio to the browser. The audio can be read once: toResponse(), blob() or body.
+   */
+  speak(options: SpeakOptions): Promise<SpeechResult>;
   /** Configured aliases, for describe(). */
   readonly aliases: Record<string, string[]>;
   readonly configured: boolean;
@@ -483,7 +521,7 @@ export function createAI(config?: AIConfig): AI {
     mergeGuardrails([guardrailsConfig?.["*"], guardrailsConfig?.[requested], own === undefined ? undefined : checkGuardrails(own, `ai.${kind}({ guardrails })`)]);
   const spans = tracingConfig ? clientTracing(tracingConfig, "inferlo") : undefined;
   /** Attributes of an AI span before the call (OpenTelemetry GenAI conventions, plus the alias asked for). */
-  const spanStart = (operation: "chat" | "embeddings" | "transcription", requested: string, targets: Target[], options: { maxTokens?: number; temperature?: number; promptId?: string }) => {
+  const spanStart = (operation: "chat" | "embeddings" | "transcription" | "speech", requested: string, targets: Target[], options: { maxTokens?: number; temperature?: number; promptId?: string }) => {
     const first = targets[0]!;
     const attributes: Record<string, string | number | boolean> = {
       "gen_ai.operation.name": operation,
@@ -1048,6 +1086,41 @@ export function createAI(config?: AIConfig): AI {
         return result;
       });
     },
+
+    async speak(options) {
+      const request = speechRequest(options);
+      const requested = options.model ?? "speech";
+      const targets = resolve(options.model ?? (aliases.speech ? "speech" : undefined));
+      await guard(options.for, requested);
+      const started = Date.now();
+      const call = () => withFallback(targets, async (target): Promise<SpeechResult> => {
+        if (!target.provider.speak) throw new InferloError("IL5005", `Provider "${target.providerName}" does not support text to speech.`, { fix: 'Use a provider with speech, such as openai ({ speech: "openai:gpt-4o-mini-tts" }) or an OpenAI-compatible server that has /audio/speech.' });
+        const result = await target.provider.speak({ ...request, model: target.model, signal: options.signal });
+        const usage: Usage = { requested, model: target.id, ...result.usage, cost: cost(target.id, result.usage), for: options.for, kind: "speak", durationMs: Date.now() - started };
+        await record(usage);
+        const body = result.body;
+        const mediaType = result.mediaType;
+        return {
+          body,
+          mediaType,
+          usage,
+          blob: async () => new Blob([await new Response(body).arrayBuffer()], { type: mediaType }),
+          toResponse: (init = {}) => {
+            const headers = new Headers(init.headers);
+            if (!headers.has("content-type")) headers.set("content-type", mediaType);
+            if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
+            return new Response(body, { ...init, headers });
+          },
+        };
+      });
+      if (!spans) return call();
+      const { name, attributes } = spanStart("speech", requested, targets, {});
+      return spans.run(name, attributes, async (span) => {
+        const result = await call();
+        spanUsage(span, result.usage);
+        return result;
+      });
+    },
   };
 
   modelCalls.set(ai, async (options) => {
@@ -1146,4 +1219,33 @@ function audioFile(options: TranscribeOptions): { audio: Blob; filename: string 
   const extension = AUDIO_EXTENSIONS[type];
   if (!own && !extension) throw invalid(`the audio format is unknown${type ? ` (${type})` : ""}: give a File with an extension, or mediaType such as "audio/mpeg"`);
   return { audio, filename: own ?? `audio.${extension}` };
+}
+
+const SPEECH_FORMATS = new Set<SpeechFormat>(["mp3", "wav", "opus", "aac", "flac", "pcm"]);
+
+/** ai.speak options checked, with the defaults filled in; IL5055 for anything invalid. */
+function speechRequest(options: SpeakOptions): Omit<SpeakRequest, "model" | "signal"> {
+  const invalid = (problem: string) =>
+    new InferloError("IL5055", `ai.speak: ${problem}.`, {
+      status: 400,
+      fix: 'Pass ai.speak({ text: "1 to 4096 characters", voice: "alloy", format: "mp3" }); split longer texts into several calls.',
+    });
+  const o = options as Partial<SpeakOptions> | undefined;
+  if (!o || typeof o !== "object") throw invalid("options must be an object with text");
+  if (typeof o.text !== "string" || !o.text.trim()) throw invalid("text must be a non-empty string");
+  if (o.text.length > 4096) throw invalid(`text is ${o.text.length} characters, more than 4096`);
+  for (const key of ["model", "voice", "instructions", "for"] as const) {
+    if (o[key] !== undefined && (typeof o[key] !== "string" || !o[key])) throw invalid(`${key} must be a non-empty string`);
+  }
+  if (o.voice !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(o.voice)) throw invalid("voice must be a voice name such as \"alloy\"");
+  if (o.instructions !== undefined && o.instructions.length > 4096) throw invalid("instructions must be at most 4096 characters");
+  if (o.format !== undefined && !SPEECH_FORMATS.has(o.format)) throw invalid(`format must be one of ${[...SPEECH_FORMATS].join(", ")}`);
+  if (o.speed !== undefined && (typeof o.speed !== "number" || !(o.speed >= 0.25 && o.speed <= 4))) throw invalid("speed must be a number from 0.25 to 4");
+  return {
+    text: o.text,
+    voice: o.voice ?? "alloy",
+    format: o.format ?? "mp3",
+    ...(o.instructions ? { instructions: o.instructions } : {}),
+    ...(o.speed !== undefined ? { speed: o.speed } : {}),
+  };
 }

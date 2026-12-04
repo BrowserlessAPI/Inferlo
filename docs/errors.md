@@ -187,7 +187,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **AI usage blocked (402).** `ai.allow` returned false for this `for` id, for example because credits ran out.
 
 ### IL5005
-**Provider does not support this operation** (streaming, embeddings or speech to text). `ai.transcribe` works with `openai()` and OpenAI-compatible servers that have `/audio/transcriptions`; point the `transcribe` alias at one of them. `bedrock()` embeds only with Amazon Titan and Cohere embedding models; use one of those for `ai.embed`.
+**Provider does not support this operation** (streaming, embeddings, speech to text or text to speech). `ai.transcribe` and `ai.speak` work with `openai()` and OpenAI-compatible servers that have `/audio/transcriptions` and `/audio/speech`; point the `transcribe` and `speech` aliases at one of them. `bedrock()` embeds only with Amazon Titan and Cohere embedding models; use one of those for `ai.embed`.
 
 ### IL5006
 **Provider HTTP error.** 401/403 means a bad API key. Timeouts, 429 and 5xx are retried on the next fallback model.
@@ -335,6 +335,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL5054
 **Invalid `ai.transcribe` options** (status 400). `audio` must be a non-empty `File` or `Blob` of at most 25 MiB, or a `Uint8Array` or `ArrayBuffer` with `mediaType`; its format must be known from the file name's extension or the media type (mp3, m4a, mp4, wav, webm, ogg, flac); `language` is an ISO 639-1 code such as `"en"`; `prompt` is at most 4000 characters. See [Speech to text](ai.md#speech-to-text).
+
+### IL5055
+**Invalid `ai.speak` options** (status 400). `text` is a non-empty string of at most 4096 characters (split longer texts into several calls); `voice` is a voice name such as `"alloy"`; `format` is `"mp3"`, `"wav"`, `"opus"`, `"aac"`, `"flac"` or `"pcm"`; `speed` is a number from 0.25 to 4; `instructions` is at most 4096 characters. See [Text to speech](ai.md#text-to-speech).
 
 ## App configuration (6xxx)
 

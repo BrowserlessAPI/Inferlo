@@ -1,0 +1,4 @@
+{
+  "title": "Read a note aloud",
+  "prompt": "Add GET /notes/:id/audio in a new file src/routes/note-audio.ts (`export const noteAudio`). Only the note's owner may call it (404 for anyone else). It reads the note's body aloud with Inferlo's text-to-speech support on the model alias \"speech\" with the voice \"coral\" and the format \"mp3\", with usage tracked for the user, and streams the audio back as the response. Register the routes module in src/app.ts."
+}
