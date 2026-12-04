@@ -257,6 +257,7 @@ const { text, steps } = await ai.generate({ model: "fast", prompt: "Do I need an
 - **Errors.** Throw `httpError(404, "...")` (or `notFound`, `forbidden`, any `InferloError` with a status below 500) to send a failed tool result to the model. Any other error is not hidden: `ai.generate` rejects with it, after reporting the usage so far.
 - **Names** are letters, digits, `_` and `-` (the provider limit), and must be unique in one call. Invalid definitions raise IL5013.
 - `signal` is the `ai.generate` call's `signal`, so long tools stop with the call.
+- In a [durable agent](agents.md#the-runs-context-in-tools), tools also get `run` (the run's `db`, `jobs`, `events`, `cache` and more, scoped to its tenant). In `ai.generate` `run` is undefined: use the route's own `ctx` there.
 - Step limit, usage per step, budgets and fallback work as for route tools below.
 
 ## Tools: let the model call your routes

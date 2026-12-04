@@ -50,7 +50,7 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Durable agents part 1c-2b: the MySQL job store keeps agent steps and waiting runs (`state` column, tested on MySQL 8.4, 9.7 and latest in CI)
 - [x] Durable agents part 1c-2c-1: an `agent.finished` event (`agentFinished`, subscribed with `on()`) and an agents docs page of its own (docs/agents.md)
 - [x] Durable agents part 1c-2c-2: a `templates/app` example (an agent with a route that starts it, a status route and a test) and more benchmark tasks (approval routes, tenant-scoped runs)
-- [ ] Durable agents part 2: tools of a durable agent get the run's context (`ctx.db` scoped to the run's tenant, `ctx.jobs`, `ctx.events`, `ctx.cache`, the run id and `for`), so tools can read and change app data without module-level clients; function tools in `ai.generate` keep their current context
+- [x] Durable agents part 2: tools of a durable agent get the run's context (`ctx.db` scoped to the run's tenant, `ctx.jobs`, `ctx.events`, `ctx.cache`, the run id and `for`), so tools can read and change app data without module-level clients; function tools in `ai.generate` keep their current context
 - [ ] Evals part 1: `inferlo test --evals` runs `evals/*.eval.ts` cases (prompt or agent input, expected output checks: exact, contains, schema, a judge model) against the configured models and reports pass rate, tokens and cost, with a non-zero exit code below a threshold for CI
 
 ### Enterprise readiness (top priority, alongside integrations)

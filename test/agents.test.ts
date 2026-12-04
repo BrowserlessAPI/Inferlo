@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, test } from "node:test";
 import { createClient } from "redis";
-import { agent, agentFinished, createApp, httpError, InferloError, isAgent, job, mockProvider, on, pause, route, t, tool, type AgentFinished, type AgentInput, type JobStore } from "../src/index.ts";
+import { agent, agentFinished, createApp, httpError, InferloError, isAgent, job, mockProvider, model, on, pause, route, t, tool, type AgentFinished, type AgentInput, type AgentToolRun, type JobStore } from "../src/index.ts";
 import { postgres } from "../src/db/postgres.ts";
 import type { Adapter } from "../src/index.ts";
 import { MYSQL_URL, mysqlAdapter } from "./mysql-adapter.ts";
@@ -828,5 +828,83 @@ const IORedis = REDIS_URL ? ((await import("ioredis" as string)) as { default: n
     await app.jobs.runDue();
     assert.equal((await app.agents.get(id))!.status, "done");
     assert.deepEqual(transfers.at(-1), { amount: 7000, decision: { approve: true } });
+  });
+});
+
+describe("the run's context in agent tools", () => {
+  const Ticket = model("agent_tool_tickets", { title: t.string() }, { tenant: true });
+  type TicketDb = { agent_tool_tickets: { insert(v: { title: string }): Promise<{ id: string; tenantId: string }>; count(): Promise<number> } };
+  const followUps: { title: string; tenantId: string | null }[] = [];
+  const followUp = job("agent-tool-follow-up", { input: t.object({ title: t.string() }), retries: 0 }).handle(({ input, tenantId }) => {
+    followUps.push({ title: input.title, tenantId });
+  });
+  const seenRuns: Record<string, unknown>[] = [];
+  const openTicket = tool("openTicket", { description: "Open a ticket", input: t.object({ title: t.string() }) }).handle(async ({ input, run }) => {
+    if (!run) throw new Error("openTicket ran outside a durable agent");
+    seenRuns.push({ id: run.id, agent: run.agent, for: run.for, tenantId: run.tenantId, attempt: run.attempt });
+    const ticket = await (run.db as unknown as TicketDb).agent_tool_tickets.insert(input);
+    await run.jobs.enqueue(followUp, { title: input.title });
+    await run.cache.set(`ticket:${ticket.id}`, input.title, { ttlMs: 60_000 });
+    return { id: ticket.id, tenantId: ticket.tenantId, visible: await (run.db as unknown as TicketDb).agent_tool_tickets.count() };
+  });
+  const helpdesk = agent("helpdesk", { model: "smart", tools: [openTicket], input: t.object({ title: t.string() }) });
+  const helpdeskModel = () =>
+    mockProvider({
+      respond: (r) => {
+        const results = r.messages.filter((m) => m.role === "tool");
+        if (results.length) return results[0]!.content;
+        const { title } = JSON.parse(r.messages.find((m) => m.role === "user")!.content) as { title: string };
+        return { toolCalls: [{ name: "openTicket", input: { title } }] };
+      },
+    });
+
+  test("tools get the run: its id, agent, for, tenant, and ctx.db, jobs and cache scoped to the run's tenant", async () => {
+    followUps.length = 0;
+    seenRuns.length = 0;
+    const app = createApp({ ai: { providers: { mock: helpdeskModel() }, models: { smart: "mock:m" } }, models: [Ticket], agents: [helpdesk], jobs: [followUp], logger: quiet });
+    const a = await app.agents.start(helpdesk, { title: "Printer jam" }, { tenantId: "org-a", for: "user-a" });
+    const b = await app.agents.start(helpdesk, { title: "No wifi" }, { tenantId: "org-b" });
+    await app.jobs.runDue();
+    await app.jobs.runDue();
+    const runA = (await app.agents.get(a.id))!;
+    const runB = (await app.agents.get(b.id))!;
+    assert.equal(runA.status, "done");
+    assert.equal(runB.status, "done");
+    const outA = JSON.parse(runA.output!) as { id: string; tenantId: string; visible: number };
+    const outB = JSON.parse(runB.output!) as { id: string; tenantId: string; visible: number };
+    // Each tool call wrote through the run tenant's ctx.db and saw only its own tenant's rows.
+    assert.equal(outA.tenantId, "org-a");
+    assert.equal(outB.tenantId, "org-b");
+    assert.equal(outA.visible, 1);
+    assert.equal(outB.visible, 1);
+    assert.equal(await app.cache.get(`ticket:${outA.id}`), "Printer jam");
+    assert.deepEqual(
+      seenRuns.sort((x, y) => String(x.tenantId).localeCompare(String(y.tenantId))),
+      [
+        { id: a.id, agent: "helpdesk", for: "user-a", tenantId: "org-a", attempt: 1 },
+        { id: b.id, agent: "helpdesk", for: undefined, tenantId: "org-b", attempt: 1 },
+      ],
+    );
+    // Jobs queued from a tool keep the run's tenant.
+    assert.deepEqual(followUps.sort((x, y) => x.title.localeCompare(y.title)), [
+      { title: "No wifi", tenantId: "org-b" },
+      { title: "Printer jam", tenantId: "org-a" },
+    ]);
+  });
+
+  test("function tools in ai.generate get no run", async () => {
+    let seen: unknown = "unset";
+    const probe = tool("probe", { description: "Probe", input: t.object({}) }).handle(({ run }) => {
+      seen = run;
+      return "ok";
+    });
+    const provider = mockProvider({ respond: (r) => (r.messages.some((m) => m.role === "tool") ? "done" : { toolCalls: [{ name: "probe", input: {} }] }) });
+    const app = createApp({ ai: { providers: { mock: provider }, models: { smart: "mock:m" } }, logger: quiet });
+    await app.ai.generate({ model: "smart", prompt: "go", tools: [probe] });
+    assert.equal(seen, undefined);
+  });
+
+  test("the run type is exported for tool helpers", () => {
+    assertType<Equal<NonNullable<Parameters<(typeof openTicket)["handler"]>[0]["run"]>, AgentToolRun>>();
   });
 });

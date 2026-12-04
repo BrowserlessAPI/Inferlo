@@ -10,6 +10,7 @@
  */
 import { InferloError } from "../errors.ts";
 import { ObjectSchema, type Shape } from "../schema.ts";
+import type { AgentToolRun } from "../agents.ts";
 import type { ToolSpec } from "./providers.ts";
 import { type InferOutput, isStandardSchema, schemaAdapter, type SchemaAdapter, type StandardSchema, validateOrThrow } from "./standard-schema.ts";
 
@@ -35,6 +36,12 @@ export interface ToolContext<Input> {
    * Undefined on a call's first run and outside agents.
    */
   decision?: ToolDecision;
+  /**
+   * In a durable agent's tool only: the run that called the tool, with its id, agent, for and tenantId, and the app's
+   * db (scoped to the run's tenant), jobs, events, cache, storage, mail, sockets, audit and ai, as a job gets them.
+   * Undefined in ai.generate and in framework integrations, where the route's or caller's own context is used instead.
+   */
+  run?: AgentToolRun;
 }
 
 /** A person's decision on a tool call of a durable agent (ToolContext.decision). */
@@ -127,10 +134,10 @@ export function functionToolSpec(def: ToolDef): ToolSpec {
  * (httpError, notFound, forbidden) become failed tool results for the model; other errors are rethrown.
  * Internal.
  */
-export async function runFunctionTool(def: ToolDef, input: unknown, signal: AbortSignal | undefined, decision?: ToolDecision): Promise<{ status: number; output: unknown; text: string }> {
+export async function runFunctionTool(def: ToolDef, input: unknown, signal: AbortSignal | undefined, decision?: ToolDecision, run?: AgentToolRun): Promise<{ status: number; output: unknown; text: string }> {
   try {
     const value = await validateOrThrow(adapterFor(def), input, "tool input");
-    const output = await def.handler({ input: value, ...(signal ? { signal } : {}), ...(decision ? { decision } : {}) });
+    const output = await def.handler({ input: value, ...(signal ? { signal } : {}), ...(decision ? { decision } : {}), ...(run ? { run } : {}) });
     if (typeof output === "string") return { status: 200, output, text: output };
     const text = JSON.stringify(output ?? null);
     return { status: 200, output: output ?? null, text };

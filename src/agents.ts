@@ -22,7 +22,7 @@ import type { Message, ToolCall } from "./ai/providers.ts";
 import { functionToolSpec, isTool, runFunctionTool, type ToolDecision, type ToolDef } from "./ai/tool.ts";
 import { InferloError } from "./errors.ts";
 import { event } from "./events.ts";
-import { AGENT_JOB_PREFIX, failWithoutRetry, isFinalError, JOB_WAITS, type EnqueueOptions, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
+import { AGENT_JOB_PREFIX, failWithoutRetry, isFinalError, JOB_WAITS, type EnqueueOptions, type JobContext, type JobDef, type JobRecord, type Jobs, type JobStatus, type JobStore } from "./jobs.ts";
 import { t, ValidationError, type AnySchema, type InferInput } from "./schema.ts";
 
 export interface AgentOptions<I extends AnySchema> {
@@ -54,6 +54,23 @@ export interface AgentDef<Input = any> {
   readonly options: AgentOptions<AnySchema>;
   /** Type only: what start accepts. */
   readonly $input?: Input;
+}
+
+/**
+ * The run a durable agent's tool works for (ToolContext.run): what a job gets (db scoped to the run's tenant, jobs,
+ * events, cache, storage, mail, sockets, audit, ai, attempt and tenantId), with id the run's id, agent its agent's name
+ * and for who it runs for. Jobs and events queued from a tool keep the run's tenant.
+ *
+ *   tool("openTicket", { description, input }).handle(async ({ input, run }) => {
+ *     if (!run) throw new Error("openTicket is a tool of the support agent");
+ *     return run.db.tickets.insert({ ...input, requestedBy: run.for });
+ *   })
+ */
+export interface AgentToolRun extends Omit<JobContext<unknown>, "input"> {
+  /** The agent's name. */
+  agent: string;
+  /** Who the run is for (start's for option). */
+  for?: string;
 }
 
 /** What start accepts for an agent. */
@@ -347,7 +364,7 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
     return messages;
   };
 
-  const runCall = async (call: ToolCall, decision: (ResumeOptions & { paused?: boolean }) | undefined): Promise<AgentToolCall & { text: string }> => {
+  const runCall = async (call: ToolCall, decision: (ResumeOptions & { paused?: boolean }) | undefined, run: AgentToolRun): Promise<AgentToolCall & { text: string }> => {
     const base = { id: call.id, name: call.name, input: call.input };
     // A refused approval call never runs; a refused pause() goes back to the tool, which decides what the model gets.
     if (decision && !decision.approve && !decision.paused) {
@@ -364,7 +381,7 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
       return { ...base, status: 422, output: text, isError: true, text };
     }
     const told: ToolDecision | undefined = decision ? { approve: decision.approve, ...(decision.note ? { note: decision.note } : {}) } : undefined;
-    const result = await runFunctionTool(tool, call.input, undefined, told);
+    const result = await runFunctionTool(tool, call.input, undefined, told, run);
     return { ...base, status: result.status, output: result.output, isError: result.status >= 400, text: result.text };
   };
 
@@ -374,6 +391,8 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
     options: { input: t.object({ input: o.input, for: t.string().min(1).max(200).optional() }), retries: maxAttempts - 1, summary: o.summary },
     handler: async (ctx) => {
       const { input, for: forId } = ctx.input as { input: unknown; for?: string };
+      const { input: _jobInput, ...jobContext } = ctx;
+      const run: AgentToolRun = { ...jobContext, agent: def.name, ...(forId !== undefined ? { for: forId } : {}) };
       const state = ((await store.getState(ctx.id)) as AgentState | null) ?? { steps: [] };
       const save = () => store.setState(ctx.id, state);
       // agent.finished, published with the run id as the event id: a run that is retried after publishing it (its
@@ -409,7 +428,7 @@ export function agentJob(def: AgentDef, store: StateStore): JobDef {
               }
               let result: AgentToolCall & { text: string };
               try {
-                result = await runCall(call, decision);
+                result = await runCall(call, decision, run);
               } catch (error) {
                 const reason = pausedReason(error);
                 if (reason === undefined) throw error;

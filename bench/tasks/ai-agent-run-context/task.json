@@ -1,0 +1,4 @@
+{
+  "title": "A durable agent tool that writes app data through the run",
+  "prompt": "Create src/lib/helpdesk.ts. Export `Ticket`, an Inferlo model named \"tickets\" scoped to the tenant, with a required string `title` and a required string `requestedBy`. Export `openTicket`, a tool named \"openTicket\" (input { title: string }) that creates a ticket with that title and `requestedBy` set to the id the agent run was started for (the `for` option of agents.start), and returns the created ticket. The ticket must be stored in the organisation (tenant) the run works for, through the database client of the agent run itself: do not import or create a database client in the module. Export `helpdesk`, a durable agent named \"helpdesk\" on the model alias \"smart\" with the input { title: string } and the tool openTicket."
+}
