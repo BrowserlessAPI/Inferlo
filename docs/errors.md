@@ -187,7 +187,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **AI usage blocked (402).** `ai.allow` returned false for this `for` id, for example because credits ran out.
 
 ### IL5005
-**Provider does not support this operation** (streaming or embeddings). `bedrock()` embeds only with Amazon Titan and Cohere embedding models; use one of those for `ai.embed`.
+**Provider does not support this operation** (streaming, embeddings or speech to text). `ai.transcribe` works with `openai()` and OpenAI-compatible servers that have `/audio/transcriptions`; point the `transcribe` alias at one of them. `bedrock()` embeds only with Amazon Titan and Cohere embedding models; use one of those for `ai.embed`.
 
 ### IL5006
 **Provider HTTP error.** 401/403 means a bad API key. Timeouts, 429 and 5xx are retried on the next fallback model.
@@ -332,6 +332,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL5053
 **Invalid eval suite.** `evalSuite(name, { cases, model, judge, system, threshold, temperature })` needs a name of lowercase letters, digits and dashes starting with a letter, and 1 to 1000 cases, each with a non-empty `prompt`, a unique `name` if given, and `expect` with at least one check: `exact` (a text), `contains` (a text or an array of texts), `schema` (a `t.*` or Standard Schema) or `judge` (criteria in plain words). `threshold` is a number from 0 to 1. An agent case (`{ agent, input, expect }`) needs an agent made with `agent()`, an input that matches its input schema (and no `prompt` or `system`), and at least one of `tools`, `notTools` (tool names of that agent), `maxSteps` (a whole number of at least 1), `approval` (a tool of that agent, not combined with `exact`, `contains` or `judge`), `exact`, `contains` or `judge`; `schema` is for prompt cases only. Also raised by `runEvals(app, suites)` without an app or AI, with a value that is not a suite, with two suites of one name, or with suites that have agent cases when only an AI is given (pass the app). The message names each problem. See [Evals](evals.md).
+
+### IL5054
+**Invalid `ai.transcribe` options** (status 400). `audio` must be a non-empty `File` or `Blob` of at most 25 MiB, or a `Uint8Array` or `ArrayBuffer` with `mediaType`; its format must be known from the file name's extension or the media type (mp3, m4a, mp4, wav, webm, ogg, flac); `language` is an ISO 639-1 code such as `"en"`; `prompt` is at most 4000 characters. See [Speech to text](ai.md#speech-to-text).
 
 ## App configuration (6xxx)
 

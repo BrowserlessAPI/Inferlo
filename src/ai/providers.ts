@@ -93,6 +93,21 @@ export interface Provider {
    */
   stream?(request: ProviderRequest): AsyncIterable<StreamPart>;
   embed?(request: { model: string; input: string[]; signal?: AbortSignal }): Promise<{ embeddings: number[][]; usage: ProviderUsage }>;
+  /** Speech to text: the audio file's text (ai.transcribe). */
+  transcribe?(request: TranscribeRequest): Promise<{ text: string; usage: ProviderUsage; durationSeconds?: number }>;
+}
+
+/** What a provider gets for ai.transcribe: the audio as a Blob with a file name whose extension names the format. */
+export interface TranscribeRequest {
+  model: string;
+  audio: Blob;
+  /** "speech.mp3": servers detect the format from the extension. */
+  filename: string;
+  /** ISO 639-1 code of the spoken language ("en"), when known. */
+  language?: string;
+  /** Words and spellings the speech contains (names, products), to guide the model. */
+  prompt?: string;
+  signal?: AbortSignal;
 }
 
 /** Raised when a provider call fails. retryable errors move on to the next fallback model. */
@@ -230,6 +245,26 @@ function chatCompletions(options: OpenAICompatibleOptions, variant: ChatCompleti
       }
       const toolCalls = calls.filter(Boolean).map((call) => ({ id: call.id, name: call.name, input: parseArguments(call.args) }));
       if (toolCalls.length) yield { toolCalls };
+    },
+    async transcribe({ model, audio, filename, language, prompt, signal }) {
+      const form = new FormData();
+      form.append("file", audio, filename);
+      form.append("model", model);
+      form.append("response_format", "json");
+      if (language) form.append("language", language);
+      if (prompt) form.append("prompt", prompt);
+      let response: Response;
+      try {
+        // fetch sets the multipart content type with its boundary.
+        response = await fetchImpl(`${base}/audio/transcriptions`, { method: "POST", headers: await headersFor(), body: form, signal });
+      } catch (error) {
+        if ((error as Error).name === "AbortError") throw error;
+        throw new ProviderError(name, 0, String((error as Error).message ?? error));
+      }
+      if (!response.ok) throw new ProviderError(name, response.status, await response.text().catch(() => ""));
+      const data = (await response.json()) as { text?: string; usage?: { type?: string; input_tokens?: number; output_tokens?: number; seconds?: number } };
+      const usage = data.usage?.type === "tokens" ? { inputTokens: data.usage.input_tokens ?? 0, outputTokens: data.usage.output_tokens ?? 0 } : { inputTokens: 0, outputTokens: 0 };
+      return { text: data.text ?? "", usage, ...(typeof data.usage?.seconds === "number" ? { durationSeconds: data.usage.seconds } : {}) };
     },
     async embed({ model, input, signal }) {
       const response = await post(name, fetchImpl, `${base}/embeddings`, await headersFor(), { model, input }, signal);
@@ -575,6 +610,8 @@ export type MockReply = string | { text?: string; toolCalls?: { id?: string; nam
 export function mockProvider(options: {
   name?: string;
   respond: (request: ProviderRequest) => MockReply | Promise<MockReply>;
+  /** The text of ai.transcribe calls. Default: the audio's bytes read as UTF-8 text, so a test passes the words as the audio. */
+  transcribe?: (request: TranscribeRequest) => string | Promise<string>;
 }): Provider & { calls: ProviderRequest[] } {
   const calls: ProviderRequest[] = [];
   const tokens = (s: string) => Math.ceil(s.length / 4);
@@ -594,6 +631,10 @@ export function mockProvider(options: {
       for (const part of text.match(/.{1,8}/gs) ?? []) yield part;
       yield { usage };
       if (toolCalls?.length) yield { toolCalls };
+    },
+    async transcribe(r) {
+      const text = options.transcribe ? await options.transcribe(r) : new TextDecoder().decode(await r.audio.arrayBuffer());
+      return { text, usage: { inputTokens: Math.ceil(r.audio.size / 100), outputTokens: tokens(text) } };
     },
     async embed({ input }) {
       const embeddings = input.map((s) => {

@@ -44,7 +44,7 @@ export interface Usage {
   cost: number;
   /** Who to bill: the userId / tenant you passed as `for`. */
   for?: string;
-  kind: "generate" | "stream" | "embed";
+  kind: "generate" | "stream" | "embed" | "transcribe";
   durationMs: number;
   /** The prompt file that made the call ("summarize-ticket@2"), when the options came from prompt.render(). */
   prompt?: string;
@@ -211,6 +211,7 @@ export function bindTools(ai: AI, runner: ToolRunner, describe: (route: RouteDef
   bound.generate = (options) => ai.generate.call(bound, withSignal(options));
   bound.stream = (options) => ai.stream.call(bound, withSignal(options));
   bound.embed = (options) => ai.embed.call(bound, withSignal(options));
+  bound.transcribe = (options) => ai.transcribe.call(bound, withSignal(options));
   const call = modelCalls.get(ai);
   if (call) modelCalls.set(bound, (options) => call(withSignal(options)));
   return bound;
@@ -254,10 +255,41 @@ export interface StreamResult {
   usage(): Promise<Usage>;
 }
 
+/** ai.transcribe options. */
+export interface TranscribeOptions {
+  /** Alias or "provider:model" ("openai:gpt-4o-mini-transcribe"). Default: the alias "transcribe". */
+  model?: string;
+  /** The recording: a File or Blob (t.file() uploads are Files), or its bytes with mediaType. At most 25 MiB. */
+  audio: Blob | ArrayBuffer | Uint8Array;
+  /** The audio's media type ("audio/mpeg"), needed for bytes; a Blob's own type is used otherwise. */
+  mediaType?: string;
+  /** ISO 639-1 code of the spoken language ("en", "de"), when known: faster and more accurate. */
+  language?: string;
+  /** Names and spellings the recording contains ("Inferlo, PostgreSQL"), to guide the model. */
+  prompt?: string;
+  /** Who to bill: usage is recorded for this user or tenant, and budgets apply. */
+  for?: string;
+  signal?: AbortSignal;
+}
+
+export interface TranscribeResult {
+  /** What was said. */
+  text: string;
+  /** Tokens and cost, when the provider reports tokens (whisper-1 reports seconds instead: durationSeconds). */
+  usage: Usage;
+  /** Length of the audio in seconds, when the provider reports it. */
+  durationSeconds?: number;
+}
+
 export interface AI {
   generate<O extends AnySchema | StandardSchema | undefined = undefined>(options: GenerateOptions<O>): Promise<GenerateResult<O extends undefined ? undefined : InferOutput<O>>>;
   stream(options: StreamOptions): StreamResult;
   embed(options: { model?: string; input: string | string[]; for?: string; signal?: AbortSignal }): Promise<{ embeddings: number[][]; usage: Usage }>;
+  /**
+   * Speech to text: await ai.transcribe({ model: "transcribe", audio: body.recording, for: user.id }) returns
+   * { text, usage }. audio is a File or Blob (an upload from t.file()), or bytes with mediaType, up to 25 MiB.
+   */
+  transcribe(options: TranscribeOptions): Promise<TranscribeResult>;
   /** Configured aliases, for describe(). */
   readonly aliases: Record<string, string[]>;
   readonly configured: boolean;
@@ -451,7 +483,7 @@ export function createAI(config?: AIConfig): AI {
     mergeGuardrails([guardrailsConfig?.["*"], guardrailsConfig?.[requested], own === undefined ? undefined : checkGuardrails(own, `ai.${kind}({ guardrails })`)]);
   const spans = tracingConfig ? clientTracing(tracingConfig, "inferlo") : undefined;
   /** Attributes of an AI span before the call (OpenTelemetry GenAI conventions, plus the alias asked for). */
-  const spanStart = (operation: "chat" | "embeddings", requested: string, targets: Target[], options: { maxTokens?: number; temperature?: number; promptId?: string }) => {
+  const spanStart = (operation: "chat" | "embeddings" | "transcription", requested: string, targets: Target[], options: { maxTokens?: number; temperature?: number; promptId?: string }) => {
     const first = targets[0]!;
     const attributes: Record<string, string | number | boolean> = {
       "gen_ai.operation.name": operation,
@@ -994,6 +1026,28 @@ export function createAI(config?: AIConfig): AI {
         return result;
       });
     },
+
+    async transcribe(options) {
+      const { audio, filename } = audioFile(options);
+      const requested = options.model ?? "transcribe";
+      const targets = resolve(options.model ?? (aliases.transcribe ? "transcribe" : undefined));
+      await guard(options.for, requested);
+      const started = Date.now();
+      const call = () => withFallback(targets, async (target) => {
+        if (!target.provider.transcribe) throw new InferloError("IL5005", `Provider "${target.providerName}" does not support speech to text.`, { fix: 'Use a provider with transcriptions, such as openai ({ transcribe: "openai:gpt-4o-mini-transcribe" }) or an OpenAI-compatible server that has /audio/transcriptions.' });
+        const result = await target.provider.transcribe({ model: target.model, audio, filename, ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}), signal: options.signal });
+        const usage: Usage = { requested, model: target.id, ...result.usage, cost: cost(target.id, result.usage), for: options.for, kind: "transcribe", durationMs: Date.now() - started };
+        await record(usage);
+        return { text: result.text, usage, ...(result.durationSeconds !== undefined ? { durationSeconds: result.durationSeconds } : {}) };
+      });
+      if (!spans) return call();
+      const { name, attributes } = spanStart("transcription", requested, targets, {});
+      return spans.run(name, attributes, async (span) => {
+        const result = await call();
+        spanUsage(span, result.usage);
+        return result;
+      });
+    },
   };
 
   modelCalls.set(ai, async (options) => {
@@ -1041,4 +1095,55 @@ export function cosineSimilarity(a: number[], b: number[]): number {
     nb += b[i]! * b[i]!;
   }
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/** Largest recording ai.transcribe sends: OpenAI's limit for one transcription request. */
+export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+
+const AUDIO_EXTENSIONS: Record<string, string> = {
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/mp4": "m4a",
+  "audio/m4a": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/webm": "webm",
+  "video/webm": "webm",
+  "audio/ogg": "ogg",
+  "audio/flac": "flac",
+  "audio/x-flac": "flac",
+  "video/mp4": "mp4",
+  "audio/mpga": "mpga",
+};
+
+/** The recording as a Blob with a file name whose extension names its format; IL5054 for anything else. */
+function audioFile(options: TranscribeOptions): { audio: Blob; filename: string } {
+  const invalid = (problem: string) =>
+    new InferloError("IL5054", `ai.transcribe: ${problem}.`, {
+      status: 400,
+      fix: 'Pass audio: a File or Blob (an upload from t.file({ types: ["audio/*"] })), or bytes with mediaType: "audio/mpeg", of at most 25 MiB.',
+    });
+  const o = options as Partial<TranscribeOptions> | undefined;
+  if (!o || typeof o !== "object") throw invalid("options must be an object with audio");
+  for (const key of ["model", "language", "prompt", "mediaType", "for"] as const) {
+    if (o[key] !== undefined && (typeof o[key] !== "string" || !o[key])) throw invalid(`${key} must be a non-empty string`);
+  }
+  if (o.language !== undefined && !/^[a-z]{2,3}$/.test(o.language)) throw invalid('language must be an ISO 639-1 code such as "en"');
+  if (o.prompt !== undefined && o.prompt.length > 4000) throw invalid("prompt must be at most 4000 characters");
+  const raw = o.audio;
+  let audio: Blob;
+  if (raw instanceof Blob) audio = raw;
+  else if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
+    if (!o.mediaType) throw invalid("audio given as bytes needs mediaType (\"audio/mpeg\", \"audio/wav\", ...)");
+    audio = new Blob([raw as BlobPart], { type: o.mediaType });
+  } else throw invalid("audio must be a File, a Blob, an ArrayBuffer or a Uint8Array");
+  if (!audio.size) throw invalid("audio is empty");
+  if (audio.size > MAX_AUDIO_BYTES) throw invalid(`audio is ${audio.size} bytes, more than 25 MiB`);
+  const type = (o.mediaType ?? audio.type ?? "").split(";")[0]!.trim().toLowerCase();
+  const own = typeof (audio as File).name === "string" && /\.[a-z0-9]{2,5}$/i.test((audio as File).name) ? (audio as File).name.split(/[\\/]/).pop()! : undefined;
+  const extension = AUDIO_EXTENSIONS[type];
+  if (!own && !extension) throw invalid(`the audio format is unknown${type ? ` (${type})` : ""}: give a File with an extension, or mediaType such as "audio/mpeg"`);
+  return { audio, filename: own ?? `audio.${extension}` };
 }

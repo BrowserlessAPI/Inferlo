@@ -447,6 +447,33 @@ cosineSimilarity(embeddings[0], embeddings[1]);
 
 To search stored embeddings, keep them in a `t.vector()` field and use `db.<table>.search` (see [Vector search](database.md#vector-search)), or `rag()` below, which does the chunking and embedding too.
 
+## Speech to text
+
+`ai.transcribe` turns a recording into text: a voice note, a support call, a meeting. It works with OpenAI (`gpt-4o-mini-transcribe`, `gpt-4o-transcribe`, `whisper-1`) and any OpenAI-compatible server with `/audio/transcriptions` (Groq, a local Whisper server), through aliases with fallback like every other call.
+
+```ts
+// src/app.ts
+ai: {
+  providers: { openai: openai({ apiKey: settings.OPENAI_API_KEY }), groq: openaiCompatible({ name: "groq", baseURL: "https://api.groq.com/openai/v1", apiKey: settings.GROQ_API_KEY }) },
+  models: { transcribe: ["openai:gpt-4o-mini-transcribe", "groq:whisper-large-v3-turbo"] },
+  pricing: { "openai:gpt-4o-mini-transcribe": { input: 1.25, output: 5 } },
+}
+
+// src/routes/voice-notes.ts: the browser uploads the recording as multipart form data
+export const addVoiceNote = route
+  .post("/voice-notes", { body: t.object({ recording: t.file({ maxBytes: 25 * 1024 * 1024, types: ["audio/*"] }) }), rateLimit: { max: 20, per: "hour" } })
+  .handle(async ({ body, ai, db, user }) => {
+    const { text } = await ai.transcribe({ audio: body.recording, language: "en", for: user.id }); // uses the "transcribe" alias
+    return db.notes.insert({ ownerId: user.id, title: "Voice note", body: text });
+  });
+```
+
+- **audio** is a `File` or `Blob` (`t.file()` uploads are Files), or bytes (`Uint8Array`, `ArrayBuffer`) with `mediaType: "audio/mpeg"`. The format is taken from the file name's extension, or from the media type (mp3, m4a, mp4, wav, webm, ogg, flac). At most 25 MiB, OpenAI's limit for one request; split longer recordings.
+- **language** (an ISO 639-1 code such as `"en"`) makes the answer faster and more accurate when you know it; **prompt** lists names and spellings the recording contains (`"Inferlo, PostgreSQL"`).
+- **model** is an alias or `"provider:model"`; without one, the alias `transcribe` is used. A provider without speech to text (Anthropic, Gemini, Bedrock) raises IL5005; invalid options raise IL5054 before any call.
+- The result is `{ text, usage, durationSeconds }`. `usage` has `kind: "transcribe"` and goes through `onUsage`, budgets (`for`), Prometheus metrics and tracing (a `transcription` span) like other calls. The GPT-4o transcription models report tokens, so `pricing` gives the cost; `whisper-1` reports the length in seconds (`durationSeconds`) and no tokens.
+- In tests, `mockProvider()` returns the audio's bytes read as text, so `new File(["Call the plumber"], "note.ogg", { type: "audio/ogg" })` transcribes to "Call the plumber"; pass `mockProvider({ respond, transcribe: (request) => "..." })` to answer differently.
+
 ## Retrieval (RAG)
 
 `rag(table, { ai })` answers questions from your own documents: `add` splits a document into chunks, embeds them in one `ai.embed` call and stores one row per chunk; `search` embeds the question and returns the closest chunks, ready for a prompt.

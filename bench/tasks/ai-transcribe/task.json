@@ -1,0 +1,4 @@
+{
+  "title": "Transcribe uploaded voice notes",
+  "prompt": "Add voice notes. Create src/routes/voice-notes.ts with `export const addVoiceNote`: POST /voice-notes for signed-in users that takes a multipart/form-data body with one file field `recording` (any audio type, at most 5000000 bytes). It turns the recording into text with Inferlo's speech-to-text support on the model alias \"transcribe\", with the language \"en\" and usage tracked for the user, stores a note owned by the user with the title \"Voice note\" and the text as its body, and answers 201 with the note. Invalid files must be refused before the handler runs. Register the routes module in src/app.ts."
+}

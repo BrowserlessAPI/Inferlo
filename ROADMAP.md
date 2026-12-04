@@ -53,6 +53,10 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Durable agents part 2: tools of a durable agent get the run's context (`ctx.db` scoped to the run's tenant, `ctx.jobs`, `ctx.events`, `ctx.cache`, the run id and `for`), so tools can read and change app data without module-level clients; function tools in `ai.generate` keep their current context
 - [x] Evals part 1a: `inferlo test --evals` runs `evals/*.eval.ts` suites (`evalSuite(name, { model, judge, threshold, cases })`, prompt cases with exact, contains, schema and judge-model checks) against the app's models and reports pass rate, tokens and cost, with exit code 1 below a suite's threshold for CI; `runEvals(ai, suites)` in code
 - [x] Evals part 1b: agent input cases (`{ agent, input, expect }` runs a durable agent to its end in memory and checks its output, steps and tool calls, for example `expect: { tools: ["lookupOrder"] }`), and `--suite <name>` to run one suite
+- [x] Audio part 1: speech to text, `ai.transcribe({ audio, language, prompt, for })` with OpenAI and OpenAI-compatible servers, aliases, fallback, usage and cost (moved here from "AI depth" on 2026-12-05)
+- [ ] Audio part 2: text to speech, `ai.speak({ model, text, voice, format })` returning audio (OpenAI and OpenAI-compatible `/audio/speech`), streamable as a Response (moved here from "AI depth")
+- [ ] Typed client SDK: `inferlo client --out client.ts` generates a fully typed fetch client from the app's routes and schemas (moved here from "Developer experience", because enterprise front ends and other services need it)
+- [ ] Dev MCP server: `inferlo dev --mcp` exposes describe, check, db schema, logs and test runs as MCP tools for coding agents (moved here from "Developer experience")
 
 ### Enterprise readiness (top priority, alongside integrations)
 
@@ -200,7 +204,7 @@ Inferlo's AI features should work inside every popular TypeScript backend framew
 
 - [x] Durable agents: `agent(...)` runs as a resumable workflow with pause for human approval (parts 1a to 1c-2c-2)
 - [x] Evals: `inferlo test --evals` runs prompt test cases and durable agent cases against real models and reports pass rate and cost (parts 1a and 1b)
-- [ ] Audio: speech-to-text and text-to-speech through providers that support it
+- [ ] Audio: speech to text (part 1 done) and text to speech (part 2 is in "Next up")
 
 ## Production essentials
 
@@ -209,9 +213,7 @@ Inferlo's AI features should work inside every popular TypeScript backend framew
 
 ## Developer experience for AI coding tools
 
-- [ ] Dev MCP server: `inferlo dev --mcp` exposes describe, check, db schema, logs and test runs as MCP tools for coding agents
 - [ ] `inferlo add route`, `inferlo add model`, `inferlo add test` generators
-- [ ] Typed client SDK: `inferlo client --out client.ts` generates a fully typed fetch client from the app
 - [ ] `llms.txt` and `AGENTS.md` generated per app from `describe()`
 - [ ] Docs website with WebSite structured data (name "Inferlo", alternateName "Inferlo Framework"), matching title, og:site_name and headings; every page also served as Markdown
 
