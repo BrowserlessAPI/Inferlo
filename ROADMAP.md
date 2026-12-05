@@ -59,7 +59,12 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Dev MCP server: `inferlo dev --mcp` exposes describe, check, db schema, logs and test runs as MCP tools for coding agents (moved here from "Developer experience")
 - [x] Generators: `inferlo add route <name> <METHOD> <path>`, `inferlo add model <name>` and `inferlo add test <routes file>` write a route, a model or a test in the project's layout at the `// inferlo:` markers (moved here from "Developer experience" on 2026-12-05, because AI coding tools and new team members both start from them)
 - [x] Per-app `llms.txt` and `AGENTS.md` sections generated from `describe()` (`inferlo docs --out llms.txt`), with `--check` for CI (moved here from "Developer experience" on 2026-12-05)
-- [ ] API freeze part 1: `api-report.md` lists every export of every entry point with its type signature (written by `node scripts/api-report.ts`, checked in CI with `--check`), so changes to the public API before 1.0 are visible in review and the API can be frozen for 1.0
+- [x] API freeze part 1: `api-report.md` lists every export of every entry point with its type signature (written by `node scripts/api-report.ts`, checked in CI with `--check`), so changes to the public API before 1.0 are visible in review and the API can be frozen for 1.0
+- [ ] API freeze part 2: go through api-report.md for exports that are internal helpers or duplicates of another API (rule 1), deprecate each with a migration note in CHANGELOG.md, and list in docs/support.md what will be removed before 1.0 (added 2026-12-06)
+- [ ] MCP client part 1: `mcpTools({ url, headers, allow })` connects to a remote MCP server over Streamable HTTP and gives its tools to `ai.generate`, `ai.stream` and durable agents like `tool()` tools (only the tools in `allow`, inputs validated against their JSON Schemas, results size-limited, the session closed with the app), tested against Inferlo's own MCP server (added 2026-12-06)
+- [ ] Provider prompt caching: Anthropic `cache_control` breakpoints on the system prompt and tools (`ai.generate({ promptCache: true })` or per alias), and cached input tokens reported in `usage` and priced in `cost` for Anthropic, OpenAI and Gemini, so long system prompts and RAG context cost less (added 2026-12-06)
+- [ ] AI circuit breaker: after repeated failures (timeouts, 5xx, 429) a model is skipped for a cool-down so an alias falls back at once during a provider outage, with its state in `/ready` details, metrics and `describe()` (added 2026-12-06)
+- [ ] Docs website part 1: `npm run site` builds a static site from docs/*.md (WebSite structured data with name "Inferlo" and alternateName "Inferlo Framework", matching title, og:site_name and headings, every page also served as Markdown), checked in CI; deploying it to GitHub Pages is part 2 and needs the owner (added 2026-12-06)
 
 ### Enterprise readiness (top priority, alongside integrations)
 
@@ -217,7 +222,7 @@ Inferlo's AI features should work inside every popular TypeScript backend framew
 ## Developer experience for AI coding tools
 
 Generators and per-app `llms.txt` moved to "Next up" on 2026-12-05.
-- [ ] Docs website with WebSite structured data (name "Inferlo", alternateName "Inferlo Framework"), matching title, og:site_name and headings; every page also served as Markdown
+- [ ] Docs website with WebSite structured data (name "Inferlo", alternateName "Inferlo Framework"), matching title, og:site_name and headings; every page also served as Markdown (part 1, the static build, moved to "Next up" on 2026-12-06)
 
 ## Benchmark
 

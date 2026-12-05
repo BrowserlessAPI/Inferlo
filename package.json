@@ -215,6 +215,7 @@
     "test:deno": "deno test -A --no-check --ignore=test/tsed.test.ts test/ && deno test -A --no-check --ignore=examples/with-tsed examples/ && deno test -A --no-check --unsafe-proto test/tsed.test.ts examples/with-tsed/",
     "llms": "node scripts/build-llms.ts",
     "check": "npm run typecheck && npm test && node scripts/build-llms.ts --check",
+    "api-report": "node scripts/api-report.ts",
     "bench": "node bench/run.ts",
     "bench:perf": "node bench/perf/run.ts",
     "bench:perf:check": "node bench/perf/check.ts"

@@ -1,0 +1,7 @@
+{
+  // scripts/api-report.ts and its test, checked with the TypeScript version in package-lock.json (5.9): the
+  // compiler API it uses is not in TypeScript 7. CI runs it in the Node.js jobs: npx tsc --noEmit -p tsconfig.api-report.json
+  "extends": "./tsconfig.json",
+  "include": ["scripts/api-report.ts", "test/api-report.test.ts"],
+  "exclude": []
+}

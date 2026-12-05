@@ -135,9 +135,10 @@ npm run test:deno                    # Deno compatibility (needs deno on PATH)
 INFERLO_TEST_DATABASE_URL=postgres://... npm test   # PostgreSQL adapter tests
 npm run build                        # emits dist/
 node scripts/build-llms.ts --check   # llms-full.txt is up to date
+npx tsc --noEmit -p tsconfig.api-report.json && node scripts/api-report.ts --check   # api-report.md is up to date
 ```
 
-If you change docs, run `npm run llms` to regenerate `llms-full.txt`.
+If you change docs, run `npm run llms` to regenerate `llms-full.txt`. If you change anything exported (a new export, a new option, a changed type), run `npm run api-report` and commit `api-report.md`: its diff is the public API change, and it must match the CHANGELOG entry. Before 1.0 a removed or renamed export still needs the deprecation from rule 8; after 1.0 a removed or narrowed signature needs a major version.
 
 CI also runs `npm run bench:perf:check`, which fails when Inferlo's throughput relative to Fastify drops below a floor in `bench/perf/limits.json`. When a change makes Inferlo faster, raise the floors; never lower them to let a slower change through.
 

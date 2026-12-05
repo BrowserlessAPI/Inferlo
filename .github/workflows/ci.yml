@@ -52,8 +52,11 @@ jobs:
       - name: npm ci
         run: for attempt in 1 2 3; do timeout --kill-after=20 180 npm ci && exit 0; echo "npm ci attempt $attempt failed or stalled"; done; exit 1
       - run: npm run typecheck
+      # The API report uses the compiler API of the TypeScript version in package-lock.json (not in TypeScript 7).
+      - run: npx tsc --noEmit -p tsconfig.api-report.json
       - run: npm test
       - run: node scripts/build-llms.ts --check
+      - run: node scripts/api-report.ts --check
       - run: node bench/run.ts --verify
       - run: node bench/run.ts --baseline
 

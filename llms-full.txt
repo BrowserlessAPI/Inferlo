@@ -7496,14 +7496,14 @@ Inferlo follows [semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
 
 What counts as public API, and therefore as breaking when it changes:
 
-- everything exported from the package's entry points, and the documented behaviour of those exports;
+- everything exported from the package's entry points, and the documented behaviour of those exports. [api-report.md](../api-report.md) lists every export of every entry point with its type signature; CI checks that it matches the code, so every change to the public API is visible in review;
 - error codes (`ILxxxx`): a code is never reused or given another meaning, and the `code`, `status` and JSON shape of errors stay the same;
 - the CLI's commands, flags and `--json` output;
 - the HTTP behaviour of an app: status codes, response shapes, default headers, `/health`, `/ready`, `/openapi.json` and `/mcp`;
 - files Inferlo writes and reads: migration files, `migrations/snapshot.json` and the tables `inferlo_migrations`, `inferlo_jobs` and `inferlo_rate_limits`;
 - the supported versions below (dropping one is breaking, except when it reached end of life upstream).
 
-Not public API: anything not exported or documented, the text of error messages (match on `code`), log message text (use the structured `fields`, see [Observability](observability.md)), and the exact format of `inferlo describe` without `--json`.
+Not public API: anything not exported or documented, the text of error messages (match on `code`), log message text (use the structured `fields`, see [Observability](observability.md)), the exact format of `inferlo describe` without `--json`, and the wording of the app map that `inferlo docs` writes.
 
 Releases are published to npm by CI only, with [provenance](https://docs.npmjs.com/generating-provenance-statements), and each one has a GitHub release with its changelog entries. While Inferlo is below 1.0, releases go out as often as daily when there are changes.
 
