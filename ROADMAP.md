@@ -57,6 +57,9 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Audio part 2: text to speech, `ai.speak({ model, text, voice, format })` returning audio (OpenAI and OpenAI-compatible `/audio/speech`), streamable as a Response (moved here from "AI depth")
 - [x] Typed client SDK: `inferlo client --out client.ts` generates a fully typed fetch client from the app's routes and schemas (moved here from "Developer experience", because enterprise front ends and other services need it)
 - [x] Dev MCP server: `inferlo dev --mcp` exposes describe, check, db schema, logs and test runs as MCP tools for coding agents (moved here from "Developer experience")
+- [ ] Generators: `inferlo add route <file> <name>`, `inferlo add model <name>` and `inferlo add test <route>` write a route, a model or a test in the project's layout at the `// inferlo:` markers (moved here from "Developer experience" on 2026-12-05, because AI coding tools and new team members both start from them)
+- [ ] Per-app `llms.txt` and `AGENTS.md` sections generated from `describe()` (`inferlo docs --out llms.txt`), with `--check` for CI (moved here from "Developer experience" on 2026-12-05)
+- [ ] API freeze part 1: `api-report.md` lists every export of every entry point with its type signature (written by `node scripts/api-report.ts`, checked in CI with `--check`), so changes to the public API before 1.0 are visible in review and the API can be frozen for 1.0
 
 ### Enterprise readiness (top priority, alongside integrations)
 
@@ -213,13 +216,12 @@ Inferlo's AI features should work inside every popular TypeScript backend framew
 
 ## Developer experience for AI coding tools
 
-- [ ] `inferlo add route`, `inferlo add model`, `inferlo add test` generators
-- [ ] `llms.txt` and `AGENTS.md` generated per app from `describe()`
+- [ ] Generators and per-app `llms.txt` (moved to "Next up" on 2026-12-05)
 - [ ] Docs website with WebSite structured data (name "Inferlo", alternateName "Inferlo Framework"), matching title, og:site_name and headings; every page also served as Markdown
 
 ## Benchmark
 
-- [ ] Expand bench/tasks to 30 tasks covering routes, auth, validation, database, AI and bug fixing
+- [x] Expand bench/tasks to 30 tasks covering routes, auth, validation, database, AI and bug fixing (161 tasks on 2026-12-05)
 - [ ] Equivalent task set for Express, Hono and NestJS so first-try success rates can be compared fairly
 - [ ] Publish results table in README (only real, reproducible numbers)
 
