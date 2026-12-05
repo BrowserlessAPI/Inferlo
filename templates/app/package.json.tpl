@@ -13,6 +13,7 @@
     "worker": "inferlo worker",
     "check": "inferlo check",
     "describe": "inferlo describe",
+    "docs": "inferlo docs --out llms.txt && inferlo docs --out AGENTS.md",
     "db:push": "inferlo db push",
     "db:migrate": "inferlo db migrate",
     "test": "node --test \"test/**/*.test.ts\"",

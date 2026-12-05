@@ -14,7 +14,7 @@ Read that instead of searching the codebase. After every change run:
 npx inferlo check --json      # typecheck + load the app + tests, machine-readable errors
 ```
 
-Do not finish until `inferlo check` passes.
+Do not finish until `inferlo check` passes. After adding or changing models, routes, jobs or AI aliases, run `npm run docs`: it rewrites `llms.txt` and the "App map" section at the end of this file (between the `inferlo:app-map` markers; never edit that part by hand) from the app itself.
 
 Coding agents that speak MCP can get these as tools instead: add `{ "mcpServers": { "inferlo": { "command": "npx", "args": ["inferlo", "dev", "--mcp"] } } }` to the project's MCP configuration (`.mcp.json` for Claude Code, `.cursor/mcp.json` for Cursor). It runs the dev server and offers `describe`, `check`, `db_schema`, `logs` (what the server printed) and `run_tests`.
 

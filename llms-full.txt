@@ -112,7 +112,7 @@ npm install @browserlessapi/inferlo
 - **MCP:** routes with `tool: true` become MCP tools at `/mcp`, with the same auth as HTTP
 - **OpenAPI 3.1** at `/openapi.json`, and a typed fetch client for front ends with `inferlo client --out api.ts`
 - **Testing:** `app.request(path, { json, as: user })`, `mockProvider()`, `memory()`
-- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`, and `dev --mcp` with development tools for coding agents
+- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`, `docs` (the app's llms.txt and AGENTS.md app map, from `describe()`), and `dev --mcp` with development tools for coding agents
 
 ## Documentation
 
@@ -3964,6 +3964,15 @@ Runs the dev server and an MCP server on stdin and stdout for coding agents, wit
 ## inferlo client
 
 Writes a typed fetch client for the app's HTTP routes to `--out` (one TypeScript file with no imports), or prints it. `inferlo client --out src/api.ts --check` changes nothing and fails with IL8012 when the file is out of date, for CI. Two routes with the same method name are IL8013. With `--json`, the output is `{ ok, file, written, routes }`. See [Typed client](client.md).
+
+## inferlo docs
+
+Writes a map of the app for AI coding tools and assistants, from the same data as `inferlo describe`: its models and fields, routes with their auth, permissions, rate limits and the shapes of their params, query and body, jobs and crons, events, durable agents, AI aliases and endpoints. The output depends only on the app (no dates and no Inferlo version), so it changes only when the app does.
+
+- `inferlo docs --out llms.txt` writes a whole [llms.txt](https://llmstxt.org) file: the app's name, its `description` from `createApp`, then one section per part of the app. Serve it from the app, or commit it so tools that read the repository find it.
+- `inferlo docs --out AGENTS.md` (any `.md` file) writes an "App map" section between the lines `<!-- inferlo:app-map start ... -->` and `<!-- inferlo:app-map end -->`, adding the section at the end the first time and replacing only that part afterwards, so hand-written rules in the file stay as they are.
+
+`--check` changes nothing and fails with IL8016 when the file is out of date, for CI: `inferlo docs --out llms.txt --check && inferlo docs --out AGENTS.md --check`. A missing `--out`, another file type or broken markers are IL8015. With `--json`, the output is `{ ok, file, routes, models, written }`. New projects have `npm run docs`, which writes both.
 
 ## inferlo add model, route and test
 
@@ -8302,6 +8311,12 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL8014
 **Invalid argument for an `inferlo dev --mcp` tool.** The coding agent called a tool with an argument it does not take, `logs` with `lines` outside 1 to 2000, or `run_tests` with a file that is not in the project or does not exist, or a `name` that is not a regular expression. The message names the argument. See [Development tools for coding agents](mcp.md#development-tools-for-coding-agents).
+
+### IL8015
+**`inferlo docs` cannot write that file.** The command needs `--out` with a file ending in `.txt` (the whole llms.txt file) or `.md` (the app map section of a Markdown file such as AGENTS.md), or the Markdown file has a broken app map section: the line starting with `<!-- inferlo:app-map start` and the line `<!-- inferlo:app-map end -->` must each appear once, start first. Delete both marker lines and everything between them, then run `inferlo docs --out AGENTS.md` again. See [CLI](cli.md#inferlo-docs).
+
+### IL8016
+**The app map is out of date.** `inferlo docs --out <file> --check` found that `llms.txt` or the app map section of `AGENTS.md` does not match the app's models, routes, jobs, agents and AI aliases now. Run `inferlo docs --out <file>` and commit the file. See [CLI](cli.md#inferlo-docs).
 
 ## Internal (9xxx)
 

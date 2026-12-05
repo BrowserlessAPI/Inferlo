@@ -696,6 +696,12 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL8014
 **Invalid argument for an `inferlo dev --mcp` tool.** The coding agent called a tool with an argument it does not take, `logs` with `lines` outside 1 to 2000, or `run_tests` with a file that is not in the project or does not exist, or a `name` that is not a regular expression. The message names the argument. See [Development tools for coding agents](mcp.md#development-tools-for-coding-agents).
 
+### IL8015
+**`inferlo docs` cannot write that file.** The command needs `--out` with a file ending in `.txt` (the whole llms.txt file) or `.md` (the app map section of a Markdown file such as AGENTS.md), or the Markdown file has a broken app map section: the line starting with `<!-- inferlo:app-map start` and the line `<!-- inferlo:app-map end -->` must each appear once, start first. Delete both marker lines and everything between them, then run `inferlo docs --out AGENTS.md` again. See [CLI](cli.md#inferlo-docs).
+
+### IL8016
+**The app map is out of date.** `inferlo docs --out <file> --check` found that `llms.txt` or the app map section of `AGENTS.md` does not match the app's models, routes, jobs, agents and AI aliases now. Run `inferlo docs --out <file>` and commit the file. See [CLI](cli.md#inferlo-docs).
+
 ## Internal (9xxx)
 
 ### IL9000

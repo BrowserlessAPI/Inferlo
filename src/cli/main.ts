@@ -13,6 +13,7 @@ import { INFERLO_VERSION } from "../describe.ts";
 import { applyMigrations, planMigration } from "../db/migrate.ts";
 import { parsePromptFile, promptsModule } from "../prompt.ts";
 import { clientRoutes, generateClient } from "../client-codegen.ts";
+import { appDocs, withAppSection } from "../app-docs.ts";
 import { DEV_TOOLS, runDevMcp } from "./dev-mcp.ts";
 import { isEvalSuite, runEvals, type EvalSuite } from "../evals.ts";
 
@@ -40,6 +41,8 @@ Commands:
   openapi [--out file]     Print or write the OpenAPI document
   client [--out file]      Print or write a typed fetch client for the app's routes (one TypeScript file, no imports;
                            --check fails when the file is out of date, for CI)
+  docs --out <file>        Write the app map for AI tools from describe(): llms.txt (a .txt file) or the app map
+                           section of AGENTS.md (a .md file, between its markers); --check fails when out of date
   add resource <name>      Generate a model plus list/get/create/update/delete routes
   add model <name>         Add a model to src/models.ts (plural table name, e.g. invoices)
   add route <name> <METHOD> <path> [--file <file>] [--summary <text>]
@@ -199,6 +202,32 @@ async function cmdClient(args: Args) {
   }
   if (current !== source) await writeFile(target, source);
   print({ ok: true, file: out, written: current !== source, routes }, Boolean(args.flags.json), () => `Wrote ${out} (${routes} routes).`);
+}
+
+async function cmdDocs(args: Args) {
+  const out = typeof args.flags.out === "string" ? args.flags.out : undefined;
+  if (!out) {
+    throw new InferloError("IL8015", "inferlo docs needs the file to write.", { fix: "Pass the file: inferlo docs --out llms.txt (the whole file) or inferlo docs --out AGENTS.md (its app map section)." });
+  }
+  const ext = path.extname(out).toLowerCase();
+  if (ext !== ".txt" && ext !== ".md") {
+    throw new InferloError("IL8015", `inferlo docs cannot write ${out}: the file must end in .txt or .md.`, { fix: "Use inferlo docs --out llms.txt for an llms.txt file, or inferlo docs --out AGENTS.md for the app map section of a Markdown file." });
+  }
+  const app = await loadApp(args);
+  const d = app.describe();
+  const target = path.resolve(cwd, out);
+  const current = existsSync(target) ? await readFile(target, "utf8") : undefined;
+  const content = ext === ".txt" ? appDocs(d, { format: "llms" }) : withAppSection(current, appDocs(d, { format: "section" }));
+  if (content === undefined) {
+    throw new InferloError("IL8015", `${out} has a broken app map section: the start and end markers must each appear once, start first.`, { fix: `Delete the lines from "<!-- inferlo:app-map start" to "<!-- inferlo:app-map end -->" in ${out} and run inferlo docs --out ${out} again.` });
+  }
+  const summary = { file: out, routes: d.routes.length, models: d.models.length };
+  if (args.flags.check) {
+    if (current !== content) throw new InferloError("IL8016", `${out} is out of date with the app.`, { fix: `Run inferlo docs --out ${out} and commit ${out}.` });
+    return print({ ok: true, ...summary, written: false }, Boolean(args.flags.json), () => `${out} is up to date (${summary.models} models, ${summary.routes} routes).`);
+  }
+  if (current !== content) await writeFile(target, content);
+  print({ ok: true, ...summary, written: current !== content }, Boolean(args.flags.json), () => (current !== content ? `Wrote ${out} (${summary.models} models, ${summary.routes} routes).` : `${out} is up to date.`));
 }
 
 async function cmdDb(args: Args) {
@@ -896,6 +925,8 @@ async function main() {
         return await cmdDb(args);
       case "openapi":
         return await cmdOpenapi(args);
+      case "docs":
+        return await cmdDocs(args);
       case "client":
         return await cmdClient(args);
       case "add":

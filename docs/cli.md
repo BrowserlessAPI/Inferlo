@@ -80,6 +80,15 @@ Runs the dev server and an MCP server on stdin and stdout for coding agents, wit
 
 Writes a typed fetch client for the app's HTTP routes to `--out` (one TypeScript file with no imports), or prints it. `inferlo client --out src/api.ts --check` changes nothing and fails with IL8012 when the file is out of date, for CI. Two routes with the same method name are IL8013. With `--json`, the output is `{ ok, file, written, routes }`. See [Typed client](client.md).
 
+## inferlo docs
+
+Writes a map of the app for AI coding tools and assistants, from the same data as `inferlo describe`: its models and fields, routes with their auth, permissions, rate limits and the shapes of their params, query and body, jobs and crons, events, durable agents, AI aliases and endpoints. The output depends only on the app (no dates and no Inferlo version), so it changes only when the app does.
+
+- `inferlo docs --out llms.txt` writes a whole [llms.txt](https://llmstxt.org) file: the app's name, its `description` from `createApp`, then one section per part of the app. Serve it from the app, or commit it so tools that read the repository find it.
+- `inferlo docs --out AGENTS.md` (any `.md` file) writes an "App map" section between the lines `<!-- inferlo:app-map start ... -->` and `<!-- inferlo:app-map end -->`, adding the section at the end the first time and replacing only that part afterwards, so hand-written rules in the file stay as they are.
+
+`--check` changes nothing and fails with IL8016 when the file is out of date, for CI: `inferlo docs --out llms.txt --check && inferlo docs --out AGENTS.md --check`. A missing `--out`, another file type or broken markers are IL8015. With `--json`, the output is `{ ok, file, routes, models, written }`. New projects have `npm run docs`, which writes both.
+
 ## inferlo add model, route and test
 
 - `inferlo add model invoices` adds an `Invoice` model (`model("invoices", { name, ownerId })`) to `src/models.ts` at the `// inferlo:models` marker and to the `models` array. Then run `inferlo db push` (or `inferlo db migrate <name>`).

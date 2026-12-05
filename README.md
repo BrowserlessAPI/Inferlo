@@ -106,7 +106,7 @@ npm install @browserlessapi/inferlo
 - **MCP:** routes with `tool: true` become MCP tools at `/mcp`, with the same auth as HTTP
 - **OpenAPI 3.1** at `/openapi.json`, and a typed fetch client for front ends with `inferlo client --out api.ts`
 - **Testing:** `app.request(path, { json, as: user })`, `mockProvider()`, `memory()`
-- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`, and `dev --mcp` with development tools for coding agents
+- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`, `docs` (the app's llms.txt and AGENTS.md app map, from `describe()`), and `dev --mcp` with development tools for coding agents
 
 ## Documentation
 

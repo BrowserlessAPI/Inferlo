@@ -1,0 +1,4 @@
+{
+  "title": "Keep the app map for AI tools current in CI",
+  "prompt": "Coding assistants read this app's llms.txt and the app map section of AGENTS.md, both written by `npm run docs`. Give the app the description \"Notes for small teams, with AI reviews of each note.\" so it heads llms.txt, and add an npm script `docs:check` that CI runs: it changes no file and fails when llms.txt or the app map section of AGENTS.md is out of date with the app."
+}
