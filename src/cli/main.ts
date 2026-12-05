@@ -41,6 +41,10 @@ Commands:
   client [--out file]      Print or write a typed fetch client for the app's routes (one TypeScript file, no imports;
                            --check fails when the file is out of date, for CI)
   add resource <name>      Generate a model plus list/get/create/update/delete routes
+  add model <name>         Add a model to src/models.ts (plural table name, e.g. invoices)
+  add route <name> <METHOD> <path> [--file <file>] [--summary <text>]
+                           Add a route to src/routes/<file>.ts (default: the path's first part), registered in src/app.ts
+  add test <file>          Write test/<file>.test.ts with auth and validation checks for src/routes/<file>.ts
   prompts [--check]        Write src/prompts/index.ts from the prompt files src/prompts/*.md
                            (--check fails when it is out of date, for CI)
   version                  Print the Inferlo version
@@ -67,7 +71,7 @@ function parseArgs(argv: string[]): Args {
     } else if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
       if (v !== undefined) out.flags[k] = v;
-      else if (argv[i + 1] && !argv[i + 1]!.startsWith("--") && ["entry", "out", "db", "model", "suite"].includes(k)) out.flags[k] = argv[++i]!;
+      else if (argv[i + 1] && !argv[i + 1]!.startsWith("--") && ["entry", "out", "db", "model", "suite", "file", "summary"].includes(k)) out.flags[k] = argv[++i]!;
       else out.flags[k] = true;
     } else out._.push(a);
   }
@@ -581,31 +585,79 @@ function singularOf(name: string): string {
   return name.endsWith("ies") ? name.slice(0, -3) + "y" : name.endsWith("s") ? name.slice(0, -1) : name;
 }
 
-async function cmdAdd(args: Args) {
-  const kind = args._[1];
-  const raw = args._[2];
-  if (kind !== "resource" || !raw) throw new InferloError("IL8006", "Use: inferlo add resource <plural_name>, e.g. inferlo add resource invoices");
+const ADD_USAGE = "Use: inferlo add resource <plural_name>, inferlo add model <plural_name>, inferlo add route <name> <METHOD> <path> [--file <routes file>] or inferlo add test <routes file>";
+
+function tableName(raw: string): string {
   const table = raw.toLowerCase().replace(/-/g, "_");
   if (!/^[a-z][a-z0-9_]*$/.test(table)) throw new InferloError("IL4005", `"${raw}" is not a valid table name.`, { fix: "Use lowercase letters, digits and underscores." });
-  const Model = pascal(singularOf(table));
-  const routesDir = path.join(cwd, "src", "routes");
-  const routeFile = path.join(routesDir, `${table}.ts`);
-  if (existsSync(routeFile)) throw new InferloError("IL8005", `src/routes/${table}.ts already exists.`);
-  const changes: string[] = [];
-  const manual: string[] = [];
+  return table;
+}
 
+interface AddChanges {
+  changed: string[];
+  manual: string[];
+}
+
+/** Adds the model to src/models.ts at the // inferlo:models marker. */
+async function addModelTo(table: string, out: AddChanges) {
+  const Model = pascal(singularOf(table));
   const modelsFile = path.join(cwd, "src", "models.ts");
   const modelCode = `export const ${Model} = model("${table}", {\n  name: t.string().max(200),\n  ownerId: t.ref("users"),\n});\n`;
   if (existsSync(modelsFile)) {
     let text = await readFile(modelsFile, "utf8");
+    if (new RegExp(`export const ${Model}\\b`).test(text) || text.includes(`model("${table}"`)) {
+      throw new InferloError("IL8005", `src/models.ts already has the ${Model} model.`, { fix: "Pick another name, or edit the model that is there." });
+    }
     if (text.includes("// inferlo:models")) {
       text = text.replace("// inferlo:models", `${modelCode}\n// inferlo:models`);
       text = text.replace(/export const models = \[([^\]]*)\]/, (m, list: string) => `export const models = [${list.trim() ? list.trim().replace(/,\s*$/, "") + ", " : ""}${Model}]`);
       await writeFile(modelsFile, text);
-      changes.push("src/models.ts");
-    } else manual.push(`Add to src/models.ts:\n${modelCode}\nand add ${Model} to the models array.`);
-  } else manual.push(`Create the ${Model} model:\n${modelCode}`);
+      out.changed.push("src/models.ts");
+    } else out.manual.push(`Add to src/models.ts:\n${modelCode}\nand add ${Model} to the models array.`);
+  } else out.manual.push(`Create the ${Model} model:\n${modelCode}`);
+}
 
+/** Imports src/routes/<file>.ts in src/app.ts and adds it to createApp({ routes }) at the // inferlo:routes marker. */
+async function registerRoutesFile(file: string, out: AddChanges) {
+  const name = file.replace(/[^A-Za-z0-9_$]/g, "_");
+  const appFile = path.join(cwd, "src", "app.ts");
+  if (!existsSync(appFile)) return;
+  let text = await readFile(appFile, "utf8");
+  if (text.includes("// inferlo:routes")) {
+    text = text.replace(/^(import .*\n)(?![\s\S]*^import )/m, `$1import * as ${name} from "./routes/${file}.ts";\n`);
+    text = text.replace(/routes: \[([^\]]*)\]/, (_m, list: string) => `routes: [${list.trim() ? list.trim().replace(/,\s*$/, "") + ", " : ""}${name}]`);
+    await writeFile(appFile, text);
+    out.changed.push("src/app.ts");
+  } else out.manual.push(`Add to src/app.ts:\nimport * as ${name} from "./routes/${file}.ts";\nand add ${name} to createApp({ routes: [...] }).`);
+}
+
+async function cmdAdd(args: Args) {
+  const kind = args._[1];
+  const out: AddChanges = { changed: [], manual: [] };
+  let next = "Then run: inferlo check";
+  if (kind === "resource" && args._[2]) {
+    await addResource(tableName(args._[2]), out);
+    next = "Then run: inferlo db push && inferlo check";
+  } else if (kind === "model" && args._[2]) {
+    await addModelTo(tableName(args._[2]), out);
+    next = "Then run: inferlo db push (or inferlo db migrate <name>) && inferlo check";
+  } else if (kind === "route" && args._[2]) {
+    await addRoute(args, out);
+  } else if (kind === "test" && args._[2]) {
+    await addTest(args._[2], out);
+    next = "Then run: npm test";
+  } else throw new InferloError("IL8006", `Unknown or incomplete generator "${args._.slice(1).join(" ")}".`, { fix: ADD_USAGE });
+  print({ ok: true, ...out }, Boolean(args.flags.json), () =>
+    [`Updated: ${out.changed.join(", ")}`, ...out.manual.map((m) => `\nTo do:\n${m}`), "", next].join("\n"),
+  );
+}
+
+async function addResource(table: string, out: AddChanges) {
+  const Model = pascal(singularOf(table));
+  const routesDir = path.join(cwd, "src", "routes");
+  const routeFile = path.join(routesDir, `${table}.ts`);
+  if (existsSync(routeFile)) throw new InferloError("IL8005", `src/routes/${table}.ts already exists.`);
+  await addModelTo(table, out);
   const routeCode = `import { route, t, notFound } from "@browserlessapi/inferlo";
 import { ${Model} } from "../models.ts";
 
@@ -654,22 +706,135 @@ export const delete${Model} = route
 `;
   await mkdir(routesDir, { recursive: true });
   await writeFile(routeFile, routeCode);
-  changes.push(`src/routes/${table}.ts`);
+  out.changed.push(`src/routes/${table}.ts`);
+  await registerRoutesFile(table, out);
+}
 
-  const appFile = path.join(cwd, "src", "app.ts");
-  if (existsSync(appFile)) {
-    let text = await readFile(appFile, "utf8");
-    if (text.includes("// inferlo:routes")) {
-      text = text.replace(/^(import .*\n)(?![\s\S]*^import )/m, `$1import * as ${table} from "./routes/${table}.ts";\n`);
-      text = text.replace(/routes: \[([^\]]*)\]/, (_m, list: string) => `routes: [${list.trim() ? list.trim().replace(/,\s*$/, "") + ", " : ""}${table}]`);
-      await writeFile(appFile, text);
-      changes.push("src/app.ts");
-    } else manual.push(`Add to src/app.ts:\nimport * as ${table} from "./routes/${table}.ts";\nand add ${table} to createApp({ routes: [...] }).`);
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** The t.* schema of a path parameter: a uuid for id and names ending in Id, a string otherwise. */
+function paramSchema(name: string): string {
+  return name === "id" || /Id$/.test(name) ? "t.uuid()" : "t.string().min(1).max(200)";
+}
+
+async function addRoute(args: Args, out: AddChanges) {
+  const [, , name, rawMethod, routePath] = args._;
+  const method = (rawMethod ?? "").toUpperCase();
+  if (!name || !/^[a-z][A-Za-z0-9]*$/.test(name)) {
+    throw new InferloError("IL8006", `"${name ?? ""}" is not a route name.`, { fix: "Name the route in camelCase, as it is exported: inferlo add route archiveNote POST /notes/:id/archive" });
   }
+  if (!METHODS.includes(method) || !routePath || !/^\/[A-Za-z0-9_\-/:.]*$/.test(routePath)) {
+    throw new InferloError("IL8006", `inferlo add route needs a method (${METHODS.join(", ")}) and a path starting with /.`, { fix: "Use: inferlo add route archiveNote POST /notes/:id/archive" });
+  }
+  const file = typeof args.flags.file === "string" ? args.flags.file.replace(/\.ts$/, "") : (routePath.split("/").find((p) => p && !p.startsWith(":")) ?? "routes");
+  if (!/^[a-z][a-z0-9_-]*$/.test(file)) throw new InferloError("IL8006", `"${file}" is not a routes file name.`, { fix: "Use --file with lowercase letters, digits, - and _, such as --file notes." });
+  const routesDir = path.join(cwd, "src", "routes");
+  const routeFile = path.join(routesDir, `${file}.ts`);
+  const params = routePath.split("/").filter((p) => p.startsWith(":")).map((p) => p.slice(1));
+  const options: string[] = [];
+  if (params.length) options.push(`params: t.object({ ${params.map((p) => `${p}: ${paramSchema(p)}`).join(", ")} })`);
+  if (method === "POST" || method === "PUT" || method === "PATCH") options.push("body: t.object({})");
+  if (method === "GET" && !params.length) options.push("query: t.object({ limit: t.int().min(1).max(100).default(20) })");
+  options.push(`summary: ${JSON.stringify(typeof args.flags.summary === "string" ? args.flags.summary : name.replace(/([A-Z])/g, " $1").toLowerCase().replace(/^./, (c) => c.toUpperCase()))}`);
+  const code = `export const ${name} = route
+  .${method.toLowerCase()}("${routePath}", { ${options.join(", ")} })
+  .handle(() => {
+    // Signed-in users only (add auth: "public" for everyone). Read params, query and body from the context.
+    throw httpError(501, "${name} is not written yet.");
+  });
+`;
+  if (existsSync(routeFile)) {
+    let text = await readFile(routeFile, "utf8");
+    if (new RegExp(`export const ${name}\\b`).test(text)) throw new InferloError("IL8005", `src/routes/${file}.ts already exports ${name}.`, { fix: "Pick another name." });
+    const imp = /^import \{([^}]*)\} from "@browserlessapi\/inferlo";$/m.exec(text);
+    if (imp) {
+      const names = new Set(imp[1]!.split(",").map((n) => n.trim()).filter(Boolean));
+      for (const n of ["httpError", "route", "t"]) names.add(n);
+      text = text.replace(imp[0], `import { ${[...names].sort((a, b) => a.localeCompare(b)).join(", ")} } from "@browserlessapi/inferlo";`);
+    } else text = `import { httpError, route, t } from "@browserlessapi/inferlo";\n${text}`;
+    await writeFile(routeFile, `${text.replace(/\n*$/, "\n")}\n${code}`);
+    out.changed.push(`src/routes/${file}.ts`);
+  } else {
+    await mkdir(routesDir, { recursive: true });
+    await writeFile(routeFile, `import { httpError, route, t } from "@browserlessapi/inferlo";\n\n${code}`);
+    out.changed.push(`src/routes/${file}.ts`);
+    await registerRoutesFile(file, out);
+  }
+}
 
-  print({ ok: true, changed: changes, manual }, Boolean(args.flags.json), () =>
-    [`Updated: ${changes.join(", ")}`, ...manual.map((m) => `\nTo do:\n${m}`), "", "Then run: inferlo db push && inferlo check"].join("\n"),
-  );
+/** A sample value for a path parameter that passes its schema. */
+function sampleParam(schema: AnySchemaLike | undefined): string {
+  const kind = schema?.def.kind;
+  return kind === "uuid" || kind === "ref" ? "00000000-0000-4000-8000-000000000000" : kind === "int" || kind === "number" ? "1" : "x";
+}
+
+type AnySchemaLike = { def: { kind: string; optional?: boolean; hasDefault?: boolean; system?: string; shape?: Record<string, AnySchemaLike> } };
+
+async function addTest(raw: string, out: AddChanges) {
+  const file = raw.replace(/^src\/routes\//, "").replace(/\.ts$/, "");
+  const routeFile = path.join(cwd, "src", "routes", `${file}.ts`);
+  if (!existsSync(routeFile)) throw new InferloError("IL8001", `src/routes/${file}.ts not found.`, { fix: "Pass the name of a routes file in src/routes, such as inferlo add test notes." });
+  const testFile = path.join(cwd, "test", `${file}.test.ts`);
+  if (existsSync(testFile)) throw new InferloError("IL8005", `test/${file}.test.ts already exists.`, { fix: "Add tests to it by hand, or pass another routes file." });
+  const { collectRoutes } = await import("../route.ts");
+  const routes = collectRoutes(await import(pathToFileURL(routeFile).href)).filter((r) => !r.websocket && !r.options.webhook);
+  if (!routes.length) throw new InferloError("IL8006", `src/routes/${file}.ts exports no HTTP routes.`, { fix: "Export routes made with route.<method>(path, options).handle(fn)." });
+  const mod = file.replace(/[^A-Za-z0-9_$]/g, "_");
+  const tests: string[] = [];
+  for (const r of routes) {
+    const shape = (r.options.params as AnySchemaLike | undefined)?.def.shape ?? {};
+    const url = r.path.replace(/:([A-Za-z0-9_]+)/g, (_m: string, p: string) => sampleParam(shape[p])).replace(/\/\*$/, "/x");
+    const auth = r.options.auth ?? "user";
+    const req = (extra: string) => `app.request(${JSON.stringify(url)}, { method: "${r.method}"${extra} })`;
+    if (auth === "public") {
+      tests.push(`test("${r.name} answers without signing in", async () => {
+  const app = makeApp();
+  assert.notEqual((await ${req("")}).status, 401);
+});`);
+    } else {
+      tests.push(`test("${r.name} needs a signed-in user", async () => {
+  const app = makeApp();
+  assert.equal((await ${req("")}).status, 401);
+});`);
+    }
+    if (auth !== "public" && auth !== "user") {
+      tests.push(`test("${r.name} needs the ${auth} role", async () => {
+  const app = makeApp();
+  assert.equal((await ${req(", as: member")}).status, 403);
+});`);
+    }
+    const body = r.options.body as AnySchemaLike | undefined;
+    const required = Object.values(body?.def.shape ?? {}).some((f) => !f.def.optional && !f.def.hasDefault && !f.def.system);
+    if (body && required && (auth === "public" || auth === "user") && !r.options.permission) {
+      tests.push(`test("${r.name} refuses a body without its required fields", async () => {
+  const app = makeApp();
+  const res = await ${req(", json: {}, as: member")};
+  assert.equal(res.status, 422);
+  assert.equal((await readJson(res, 422)).error.code, "IL1001");
+});`);
+    }
+  }
+  const source = `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createApp, memory } from "@browserlessapi/inferlo";
+import { readJson } from "@browserlessapi/inferlo/testing";
+import { models } from "../src/models.ts";
+import * as ${mod} from "../src/routes/${file}.ts";
+
+// Written by inferlo add test ${file}: the checks every route needs. Add tests of what each route does, signed in
+// with { as: member } (create the rows it reads with app.db first), and for AI calls pass ai: { providers: { mock:
+// mockProvider({ respond: () => "..." }) }, models: { fast: "mock:test" } } to createApp.
+function makeApp() {
+  return createApp({ models, routes: [${mod}], db: memory(), auth: { resolve: () => null }, validateResponses: "error" });
+}
+
+const member = { id: "00000000-0000-4000-8000-0000000000aa", email: "member@example.com", name: "Member", roles: [] as string[] };
+
+${tests.join("\n\n")}
+`;
+  await mkdir(path.dirname(testFile), { recursive: true });
+  await writeFile(testFile, source);
+  out.changed.push(`test/${file}.test.ts`);
 }
 
 // ---------------------------------------------------------------------------------------------

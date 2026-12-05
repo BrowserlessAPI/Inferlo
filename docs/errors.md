@@ -670,7 +670,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Target already exists.**
 
 ### IL8006
-**Unknown generator.** Use `inferlo add resource <plural_name>`.
+**Unknown generator or wrong arguments.** The generators are `inferlo add resource <plural_name>`, `inferlo add model <plural_name>`, `inferlo add route <name> <METHOD> <path> [--file <file>]` (a camelCase name, GET, POST, PUT, PATCH or DELETE, and a path starting with `/`) and `inferlo add test <routes file>` (a routes file that exports HTTP routes). See [CLI](cli.md#inferlo-add-model-route-and-test).
 
 ### IL8007
 **No background jobs to run.** `inferlo worker` found no jobs in the app. Define them with `job(...).handle(...)` and register them with `createApp({ jobs: [jobs] })`.

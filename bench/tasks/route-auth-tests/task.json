@@ -1,0 +1,4 @@
+{
+  "title": "Auth and validation tests for the notes routes",
+  "prompt": "Add test/notes-auth.test.ts (node:test, run by npm test). For every route exported by src/routes/notes.ts, add a test that it answers 401 when nobody is signed in. For each route whose body has required fields, add a test that a signed-in user sending an empty JSON body gets 422 with the Inferlo error code for failed validation. Use Inferlo's testing helpers, not a real server."
+}

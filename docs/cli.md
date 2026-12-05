@@ -14,6 +14,9 @@ inferlo db migrate --apply     Run pending migration files
 inferlo openapi [--out file]   Print or write the OpenAPI document
 inferlo client [--out file]    Print or write a typed fetch client for the routes (--check: fail when it is out of date)
 inferlo add resource <name>    Generate a model and CRUD routes
+inferlo add model <name>       Add a model to src/models.ts
+inferlo add route <name> <METHOD> <path> [--file f] [--summary s]   Add a route to src/routes/<file>.ts and register the file
+inferlo add test <file>        Write test/<file>.test.ts with the auth and validation checks of src/routes/<file>.ts
 inferlo prompts [--check]      Write src/prompts/index.ts from src/prompts/*.md (--check: fail when it is out of date)
 inferlo version
 ```
@@ -76,6 +79,14 @@ Runs the dev server and an MCP server on stdin and stdout for coding agents, wit
 ## inferlo client
 
 Writes a typed fetch client for the app's HTTP routes to `--out` (one TypeScript file with no imports), or prints it. `inferlo client --out src/api.ts --check` changes nothing and fails with IL8012 when the file is out of date, for CI. Two routes with the same method name are IL8013. With `--json`, the output is `{ ok, file, written, routes }`. See [Typed client](client.md).
+
+## inferlo add model, route and test
+
+- `inferlo add model invoices` adds an `Invoice` model (`model("invoices", { name, ownerId })`) to `src/models.ts` at the `// inferlo:models` marker and to the `models` array. Then run `inferlo db push` (or `inferlo db migrate <name>`).
+- `inferlo add route payInvoice POST /invoices/:id/pay` adds an exported route to `src/routes/invoices.ts` (the path's first part; `--file billing` picks another file), with a `params` schema for the path parameters (`t.uuid()` for `id` and names ending in `Id`), `body: t.object({})` for POST, PUT and PATCH, a `limit` query for GET lists, and a `summary` (`--summary "Pay an invoice"`, or one made from the name). Its handler throws 501 until you write it. A new file is imported in `src/app.ts` and added to `createApp({ routes })` at the `// inferlo:routes` marker; an existing file gets the imports it needs. The route is private (signed-in users) like every route without `auth`.
+- `inferlo add test invoices` writes `test/invoices.test.ts` for the routes of `src/routes/invoices.ts`: each private route answers 401 without a user, each role route 403 for a user without the role, each route with required body fields 422 IL1001 for an empty body, and each public route answers without signing in. Add tests of what the routes do next to them.
+
+A name that is taken (a model, an exported route, an existing test file) is IL8005, and an unknown generator or a wrong method, path or name is IL8006. With `--json`, the output is `{ ok, changed, manual }`; `manual` lists what to add by hand when a marker is missing.
 
 ## inferlo prompts
 
