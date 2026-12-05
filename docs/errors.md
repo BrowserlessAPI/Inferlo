@@ -687,6 +687,12 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL8011
 **No eval suites for `inferlo test --evals`.** The command runs the suites exported by the files `evals/*.eval.ts` in the project, and found no such file, or a file that exports no suite made with `evalSuite()`, or `--suite <name>` names no exported suite (the fix lists the names). Create one: `export default evalSuite("support", { model: "fast", cases: [{ prompt: "...", expect: { contains: "..." } }] })`. See [Evals](evals.md).
 
+### IL8012
+**The typed client is out of date.** `inferlo client --out <file> --check` found that the file does not match the client the app's routes give now (or `--check` was used without `--out`). Run `inferlo client --out <file>` and commit the file. See [Typed client](client.md).
+
+### IL8013
+**Two routes get the same client method name.** `inferlo client` names each method after the route's export name, or after its method and path when it has none, and two routes ended up with the same name. Export each route under its own name (`export const listArchivedNotes = route.get(...)`) and pass the module to `createApp({ routes })`. See [Typed client](client.md#methods).
+
 ## Internal (9xxx)
 
 ### IL9000

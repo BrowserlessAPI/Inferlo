@@ -11,6 +11,7 @@ inferlo db push [--dry-run]    Create missing tables, columns and indexes
 inferlo db migrate [name]      Write migrations/NNNN_name.sql for model changes (--dry-run to preview, --allow-drop to include drops, --allow-change to include type, default, required, enum value and reference changes, --rename old=new for each renamed table or column)
 inferlo db migrate --apply     Run pending migration files
 inferlo openapi [--out file]   Print or write the OpenAPI document
+inferlo client [--out file]    Print or write a typed fetch client for the routes (--check: fail when it is out of date)
 inferlo add resource <name>    Generate a model and CRUD routes
 inferlo prompts [--check]      Write src/prompts/index.ts from src/prompts/*.md (--check: fail when it is out of date)
 inferlo version
@@ -66,6 +67,10 @@ It needs jobs (IL8007) and a shared queue, `createApp({ jobQueue: { store: "data
 ## inferlo add resource invoices
 
 Adds an `Invoice` model to `src/models.ts`, creates `src/routes/invoices.ts` with list, get, create, update and delete routes that check ownership, and registers the routes in `src/app.ts`. It edits files only at the `// inferlo:models` and `// inferlo:routes` markers; without them it prints what to add.
+
+## inferlo client
+
+Writes a typed fetch client for the app's HTTP routes to `--out` (one TypeScript file with no imports), or prints it. `inferlo client --out src/api.ts --check` changes nothing and fails with IL8012 when the file is out of date, for CI. Two routes with the same method name are IL8013. With `--json`, the output is `{ ok, file, written, routes }`. See [Typed client](client.md).
 
 ## inferlo prompts
 

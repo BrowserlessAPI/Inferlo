@@ -104,9 +104,9 @@ npm install @browserlessapi/inferlo
 - **Auth:** `auth.resolve(req)`, `bearer()` API keys, roles, password hashing with Web Crypto
 - **AI:** Anthropic, OpenAI, Gemini, Ollama and any OpenAI-compatible server; aliases with fallback; structured output with automatic repair; streaming to SSE; embeddings; per-user usage and cost tracking; budgets
 - **MCP:** routes with `tool: true` become MCP tools at `/mcp`, with the same auth as HTTP
-- **OpenAPI 3.1** at `/openapi.json`
+- **OpenAPI 3.1** at `/openapi.json`, and a typed fetch client for front ends with `inferlo client --out api.ts`
 - **Testing:** `app.request(path, { json, as: user })`, `mockProvider()`, `memory()`
-- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `add resource`
+- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`
 
 ## Documentation
 
@@ -122,6 +122,7 @@ npm install @browserlessapi/inferlo
 - [Evals](docs/evals.md)
 - [Modules](docs/modules.md)
 - [Service-to-service calls](docs/services.md)
+- [Typed client](docs/client.md)
 - [Caching](docs/caching.md)
 - [File storage](docs/storage.md)
 - [Email](docs/mail.md)

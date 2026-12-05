@@ -7,6 +7,7 @@ export const listNotes = route
   .get("/notes", {
     summary: "List my notes",
     query: t.object({ limit: t.int().min(1).max(100).default(20), offset: t.int().min(0).default(0) }),
+    response: t.array(Note.row),
     tool: true,
   })
   .handle(({ query, user, db }) =>
@@ -14,7 +15,7 @@ export const listNotes = route
   );
 
 export const getNote = route
-  .get("/notes/:id", { params: IdParams, summary: "Get one note", tool: true })
+  .get("/notes/:id", { params: IdParams, response: Note.row, summary: "Get one note", tool: true })
   .handle(async ({ params, user, db }) => {
     const note = await db.notes.get(params.id);
     if (note.ownerId !== user.id) throw notFound();
@@ -22,14 +23,14 @@ export const getNote = route
   });
 
 export const createNote = route
-  .post("/notes", { body: Note.pick("title", "body"), summary: "Create a note", tool: true })
+  .post("/notes", { body: Note.pick("title", "body"), response: Note.row, summary: "Create a note", tool: true })
   .handle(({ body, user, db, status }) => {
     status(201);
     return db.notes.insert({ ...body, ownerId: user.id });
   });
 
 export const updateNote = route
-  .patch("/notes/:id", { params: IdParams, body: Note.pick("title", "body").partial(), summary: "Update a note" })
+  .patch("/notes/:id", { params: IdParams, body: Note.pick("title", "body").partial(), response: Note.row, summary: "Update a note" })
   .handle(async ({ params, body, user, db }) => {
     const note = await db.notes.get(params.id);
     if (note.ownerId !== user.id) throw notFound();
@@ -47,7 +48,7 @@ export const deleteNote = route
 const Summary = t.object({ summary: t.string().max(300).describe("One or two sentences") });
 
 export const summarizeNote = route
-  .post("/notes/:id/summary", { params: IdParams, summary: "Summarize a note with AI", rateLimit: { max: 20, per: "hour" } })
+  .post("/notes/:id/summary", { params: IdParams, response: Summary, summary: "Summarize a note with AI", rateLimit: { max: 20, per: "hour" } })
   .handle(async ({ params, user, db, ai }) => {
     const note = await db.notes.get(params.id);
     if (note.ownerId !== user.id) throw notFound();

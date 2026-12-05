@@ -1,0 +1,4 @@
+{
+  "title": "Use the typed client",
+  "prompt": "src/client.ts is the typed client of this API, written by `inferlo client`. Add src/note-titles.ts that exports `async function noteTitles(options: ClientOptions, limit: number): Promise<string[]>`: it creates a client with those options, lists the signed-in user's notes with at most `limit` notes, and returns their titles in the order the API answers. When the API answers 401 (sign in required), it returns an empty list instead of throwing; any other error is thrown as it is."
+}

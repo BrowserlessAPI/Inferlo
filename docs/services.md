@@ -1,6 +1,6 @@
 # Service-to-service calls
 
-When an Inferlo app is split into several services, one service calls another's routes with `serviceClient`. The route definition is the contract: the call gets its method, path and types from the route itself, so a renamed field or a missing parameter is a type error in the caller, not a 422 in production. Nothing is generated and nothing is global.
+When an Inferlo app is split into several services, one service calls another's routes with `serviceClient`. The route definition is the contract: the call gets its method, path and types from the route itself, so a renamed field or a missing parameter is a type error in the caller, not a 422 in production. Nothing is generated and nothing is global. Front ends and apps that cannot import the route files use the generated [typed client](client.md) instead.
 
 ```ts
 // orders/src/clients.ts

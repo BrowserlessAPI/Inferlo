@@ -12,6 +12,7 @@ import { InferloError } from "../errors.ts";
 import { INFERLO_VERSION } from "../describe.ts";
 import { applyMigrations, planMigration } from "../db/migrate.ts";
 import { parsePromptFile, promptsModule } from "../prompt.ts";
+import { clientRoutes, generateClient } from "../client-codegen.ts";
 import { isEvalSuite, runEvals, type EvalSuite } from "../evals.ts";
 
 const HELP = `inferlo ${INFERLO_VERSION}
@@ -34,6 +35,8 @@ Commands:
                            --rename old=new for each renamed table or column, e.g. --rename notes.color=notes.colour)
   db migrate --apply       Run pending migration files
   openapi [--out file]     Print or write the OpenAPI document
+  client [--out file]      Print or write a typed fetch client for the app's routes (one TypeScript file, no imports;
+                           --check fails when the file is out of date, for CI)
   add resource <name>      Generate a model plus list/get/create/update/delete routes
   prompts [--check]        Write src/prompts/index.ts from the prompt files src/prompts/*.md
                            (--check fails when it is out of date, for CI)
@@ -170,6 +173,25 @@ async function cmdOpenapi(args: Args) {
     await writeFile(path.resolve(cwd, args.flags.out), doc + "\n");
     print({ ok: true, file: args.flags.out }, Boolean(args.flags.json), () => `Wrote ${args.flags.out}`);
   } else console.log(doc);
+}
+
+async function cmdClient(args: Args) {
+  const app = await loadApp(args);
+  const out = typeof args.flags.out === "string" ? args.flags.out : undefined;
+  const source = generateClient(app, { command: out ? `inferlo client --out ${out}` : "inferlo client" });
+  const routes = clientRoutes(app).length;
+  if (!out) {
+    if (args.flags.check) throw new InferloError("IL8012", "inferlo client --check needs the file to compare.", { fix: "Pass the client file: inferlo client --out src/client.ts --check" });
+    return void process.stdout.write(source);
+  }
+  const target = path.resolve(cwd, out);
+  const current = existsSync(target) ? await readFile(target, "utf8") : undefined;
+  if (args.flags.check) {
+    if (current !== source) throw new InferloError("IL8012", `${out} is out of date with the app's routes.`, { fix: `Run inferlo client --out ${out} and commit ${out}.` });
+    return print({ ok: true, file: out, written: false, routes }, Boolean(args.flags.json), () => `${out} is up to date (${routes} routes).`);
+  }
+  if (current !== source) await writeFile(target, source);
+  print({ ok: true, file: out, written: current !== source, routes }, Boolean(args.flags.json), () => `Wrote ${out} (${routes} routes).`);
 }
 
 async function cmdDb(args: Args) {
@@ -692,6 +714,8 @@ async function main() {
         return await cmdDb(args);
       case "openapi":
         return await cmdOpenapi(args);
+      case "client":
+        return await cmdClient(args);
       case "add":
         return await cmdAdd(args);
       case "prompts":

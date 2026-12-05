@@ -55,7 +55,7 @@ These can all be built and tested in the maintainer's environment. Work through 
 - [x] Evals part 1b: agent input cases (`{ agent, input, expect }` runs a durable agent to its end in memory and checks its output, steps and tool calls, for example `expect: { tools: ["lookupOrder"] }`), and `--suite <name>` to run one suite
 - [x] Audio part 1: speech to text, `ai.transcribe({ audio, language, prompt, for })` with OpenAI and OpenAI-compatible servers, aliases, fallback, usage and cost (moved here from "AI depth" on 2026-12-05)
 - [x] Audio part 2: text to speech, `ai.speak({ model, text, voice, format })` returning audio (OpenAI and OpenAI-compatible `/audio/speech`), streamable as a Response (moved here from "AI depth")
-- [ ] Typed client SDK: `inferlo client --out client.ts` generates a fully typed fetch client from the app's routes and schemas (moved here from "Developer experience", because enterprise front ends and other services need it)
+- [x] Typed client SDK: `inferlo client --out client.ts` generates a fully typed fetch client from the app's routes and schemas (moved here from "Developer experience", because enterprise front ends and other services need it)
 - [ ] Dev MCP server: `inferlo dev --mcp` exposes describe, check, db schema, logs and test runs as MCP tools for coding agents (moved here from "Developer experience")
 
 ### Enterprise readiness (top priority, alongside integrations)
