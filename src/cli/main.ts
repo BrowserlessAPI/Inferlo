@@ -13,6 +13,7 @@ import { INFERLO_VERSION } from "../describe.ts";
 import { applyMigrations, planMigration } from "../db/migrate.ts";
 import { parsePromptFile, promptsModule } from "../prompt.ts";
 import { clientRoutes, generateClient } from "../client-codegen.ts";
+import { DEV_TOOLS, runDevMcp } from "./dev-mcp.ts";
 import { isEvalSuite, runEvals, type EvalSuite } from "../evals.ts";
 
 const HELP = `inferlo ${INFERLO_VERSION}
@@ -22,6 +23,8 @@ Usage: inferlo <command> [options]
 Commands:
   new <dir> [--db postgres|mysql|sqlite]   Create a new Inferlo project (default PostgreSQL)
   dev                      Run the server and restart on changes (src/server.ts)
+  dev --mcp                Also answer MCP requests on stdin for coding agents: describe, check, db_schema,
+                           logs (the server's output) and run_tests
   worker                   Run background jobs from the database queue until SIGTERM or Ctrl+C
   describe                 Print the app map: routes, models, auth, AI
   check                    Typecheck, load the app and run tests
@@ -425,6 +428,20 @@ async function cmdDev(args: Args) {
   const isBun = Boolean((globalThis as { Bun?: unknown }).Bun);
   const cmd = isBun ? "bun" : process.execPath;
   const argv = isBun ? ["--watch", server] : ["--watch", "--env-file-if-exists=.env", server];
+  if (args.flags.mcp) {
+    // stdout carries MCP messages: the server's output goes to the logs tool. .env is read like the dev server reads it.
+    const envFile = path.join(cwd, ".env");
+    const loadEnvFile = (process as { loadEnvFile?: (file: string) => void }).loadEnvFile;
+    if (existsSync(envFile) && typeof loadEnvFile === "function") loadEnvFile(envFile);
+    console.error(`inferlo dev --mcp: running ${path.relative(cwd, server)} and answering MCP requests on stdin (tools: ${DEV_TOOLS.map((t) => t.name).join(", ")}).`);
+    return runDevMcp({
+      cwd,
+      cli: fileURLToPath(import.meta.url),
+      execPath: process.execPath,
+      server: { cmd, argv },
+      version: INFERLO_VERSION,
+    });
+  }
   const { code } = await run(cmd, argv);
   process.exitCode = code;
 }

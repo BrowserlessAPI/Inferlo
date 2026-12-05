@@ -3,6 +3,7 @@
 ```
 inferlo new <dir> [--db name]  Create a project for postgres (default), mysql or sqlite
 inferlo dev                    Run src/server.ts and restart on changes
+inferlo dev --mcp              Also answer MCP requests on stdin for coding agents (describe, check, db_schema, logs, run_tests)
 inferlo worker                 Run background jobs from the database queue until SIGTERM or Ctrl+C
 inferlo describe [--json]      App map: models, routes, auth, AI
 inferlo check [--json]         Typecheck, load the app, run tests
@@ -67,6 +68,10 @@ It needs jobs (IL8007) and a shared queue, `createApp({ jobQueue: { store: "data
 ## inferlo add resource invoices
 
 Adds an `Invoice` model to `src/models.ts`, creates `src/routes/invoices.ts` with list, get, create, update and delete routes that check ownership, and registers the routes in `src/app.ts`. It edits files only at the `// inferlo:models` and `// inferlo:routes` markers; without them it prints what to add.
+
+## inferlo dev --mcp
+
+Runs the dev server and an MCP server on stdin and stdout for coding agents, with the tools `describe`, `check`, `db_schema`, `logs` and `run_tests`. Configure it as `{ "command": "npx", "args": ["inferlo", "dev", "--mcp"] }` in the agent's MCP settings. See [Development tools for coding agents](mcp.md#development-tools-for-coding-agents).
 
 ## inferlo client
 

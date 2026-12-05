@@ -112,7 +112,7 @@ npm install @browserlessapi/inferlo
 - **MCP:** routes with `tool: true` become MCP tools at `/mcp`, with the same auth as HTTP
 - **OpenAPI 3.1** at `/openapi.json`, and a typed fetch client for front ends with `inferlo client --out api.ts`
 - **Testing:** `app.request(path, { json, as: user })`, `mockProvider()`, `memory()`
-- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`
+- **CLI:** `new`, `dev`, `describe`, `check`, `db push`, `db migrate`, `openapi`, `client`, `add resource`, and `dev --mcp` with development tools for coding agents
 
 ## Documentation
 
@@ -3686,6 +3686,24 @@ Set `createApp({ mcp: false })` to disable it, or `mcp: "/custom-path"` to move 
 
 `GET /openapi.json` returns an OpenAPI 3.1 document with every route, schema, auth requirement and error format. Write it to a file with `inferlo openapi --out openapi.json`, or disable with `createApp({ openapi: false })`.
 
+## Development tools for coding agents
+
+`inferlo dev --mcp` runs the dev server like `inferlo dev` and answers MCP requests on stdin and stdout, so coding agents (Claude Code, Cursor, VS Code, Windsurf and other MCP clients) can inspect and test the app while they change it. This is a development tool for the project's source, separate from the app's own MCP server at `/mcp`. Add it to the project's MCP configuration (`.mcp.json` for Claude Code, `.cursor/mcp.json` for Cursor):
+
+```json
+{ "mcpServers": { "inferlo": { "command": "npx", "args": ["inferlo", "dev", "--mcp"] } } }
+```
+
+| Tool | What it returns |
+|---|---|
+| `describe` | The app map, as `inferlo describe --json`. |
+| `check` | Typecheck, load and tests, as `inferlo check --json`, with each error's file, line, code and fix. |
+| `db_schema` | `{ database, models, migration }`: each model's fields with their types and columns, and `migration.statements`, the SQL `inferlo db migrate <name>` would write for the current models (nothing is written). |
+| `logs` | `{ serverRunning, lines }`: the latest lines the dev server printed (`{ time, stream, text }`, newest last; `lines` up to 2000, default 100), only those containing `contains` when given, such as a request id or an error code. |
+| `run_tests` | `{ ok, exitCode, passed, failed, output }`: `npm test`, or only `files` (such as `["test/notes.test.ts"]`), or only the tests whose names match `name`. `output` is the end of the output, up to 20,000 characters. |
+
+Each tool runs in a new process, so it sees the files as they are now: there is nothing to restart after an edit. The dev server's own output goes to the `logs` tool, because stdout carries the MCP messages; `.env` is read first, as `inferlo dev` does. `run_tests` only runs test files inside the project. A wrong argument (an unknown argument, `lines` out of range, a file outside the project) is a tool error with IL8014. When the MCP client closes stdin, the dev server is stopped.
+
 ## describe
 
 `app.describe()` (or `inferlo describe --json`) returns a map of the whole app: models with every field, type, default, reference and database column; routes with method, path, auth, tool name and JSON schemas; AI aliases; and endpoints. AI coding agents read this instead of searching through files.
@@ -3870,6 +3888,7 @@ Each field is one in-process call of its route; nested data comes from the route
 ```
 inferlo new <dir> [--db name]  Create a project for postgres (default), mysql or sqlite
 inferlo dev                    Run src/server.ts and restart on changes
+inferlo dev --mcp              Also answer MCP requests on stdin for coding agents (describe, check, db_schema, logs, run_tests)
 inferlo worker                 Run background jobs from the database queue until SIGTERM or Ctrl+C
 inferlo describe [--json]      App map: models, routes, auth, AI
 inferlo check [--json]         Typecheck, load the app, run tests
@@ -3934,6 +3953,10 @@ It needs jobs (IL8007) and a shared queue, `createApp({ jobQueue: { store: "data
 ## inferlo add resource invoices
 
 Adds an `Invoice` model to `src/models.ts`, creates `src/routes/invoices.ts` with list, get, create, update and delete routes that check ownership, and registers the routes in `src/app.ts`. It edits files only at the `// inferlo:models` and `// inferlo:routes` markers; without them it prints what to add.
+
+## inferlo dev --mcp
+
+Runs the dev server and an MCP server on stdin and stdout for coding agents, with the tools `describe`, `check`, `db_schema`, `logs` and `run_tests`. Configure it as `{ "command": "npx", "args": ["inferlo", "dev", "--mcp"] }` in the agent's MCP settings. See [Development tools for coding agents](mcp.md#development-tools-for-coding-agents).
 
 ## inferlo client
 
@@ -8265,6 +8288,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL8013
 **Two routes get the same client method name.** `inferlo client` names each method after the route's export name, or after its method and path when it has none, and two routes ended up with the same name. Export each route under its own name (`export const listArchivedNotes = route.get(...)`) and pass the module to `createApp({ routes })`. See [Typed client](client.md#methods).
+
+### IL8014
+**Invalid argument for an `inferlo dev --mcp` tool.** The coding agent called a tool with an argument it does not take, `logs` with `lines` outside 1 to 2000, or `run_tests` with a file that is not in the project or does not exist, or a `name` that is not a regular expression. The message names the argument. See [Development tools for coding agents](mcp.md#development-tools-for-coding-agents).
 
 ## Internal (9xxx)
 

@@ -1,0 +1,4 @@
+{
+  "title": "Give coding agents Inferlo's development tools",
+  "prompt": "The team uses Claude Code on this project. Add the project-level MCP configuration file Claude Code reads (.mcp.json in the project root) so the agent gets Inferlo's own development tools for this app (app map, checks, database schema, dev server logs and test runs) through the inferlo CLI. Name the server \"inferlo\"."
+}

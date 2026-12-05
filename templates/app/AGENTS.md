@@ -16,6 +16,8 @@ npx inferlo check --json      # typecheck + load the app + tests, machine-readab
 
 Do not finish until `inferlo check` passes.
 
+Coding agents that speak MCP can get these as tools instead: add `{ "mcpServers": { "inferlo": { "command": "npx", "args": ["inferlo", "dev", "--mcp"] } } }` to the project's MCP configuration (`.mcp.json` for Claude Code, `.cursor/mcp.json` for Cursor). It runs the dev server and offers `describe`, `check`, `db_schema`, `logs` (what the server printed) and `run_tests`.
+
 ## Layout
 
 | File | What goes there |

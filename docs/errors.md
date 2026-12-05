@@ -693,6 +693,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL8013
 **Two routes get the same client method name.** `inferlo client` names each method after the route's export name, or after its method and path when it has none, and two routes ended up with the same name. Export each route under its own name (`export const listArchivedNotes = route.get(...)`) and pass the module to `createApp({ routes })`. See [Typed client](client.md#methods).
 
+### IL8014
+**Invalid argument for an `inferlo dev --mcp` tool.** The coding agent called a tool with an argument it does not take, `logs` with `lines` outside 1 to 2000, or `run_tests` with a file that is not in the project or does not exist, or a `name` that is not a regular expression. The message names the argument. See [Development tools for coding agents](mcp.md#development-tools-for-coding-agents).
+
 ## Internal (9xxx)
 
 ### IL9000
