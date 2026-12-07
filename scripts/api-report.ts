@@ -1,6 +1,6 @@
 /**
  * Writes api-report.md: every export of every entry point in package.json "exports", with its type signature as
- * the published .d.ts files declare it (comments removed, sorted by name). A change to the public API shows up as
+ * the published .d.ts files declare it (comments removed except `@deprecated`, sorted by name). A change to the public API shows up as
  * a change to this file in review, so the API can be frozen for 1.0.
  *
  *   node scripts/api-report.ts           # write api-report.md
@@ -85,7 +85,7 @@ export function apiReport(pkg = JSON.parse(readFileSync(path.join(repo, "package
   const out = [
     "# API report",
     "",
-    "Every export of every entry point of `" + pkg.name + "`, with its type signature from the published `.d.ts` files (comments removed, sorted by name). Written by `node scripts/api-report.ts`; CI fails when it is out of date (`--check`). A change here is a change to the public API: before 1.0 it needs a CHANGELOG entry, and after 1.0 a removed or changed signature needs a major version (see docs/support.md).",
+    "Every export of every entry point of `" + pkg.name + "`, with its type signature from the published `.d.ts` files (comments removed, sorted by name; deprecated exports are marked `/** @deprecated */` and listed in docs/support.md). Written by `node scripts/api-report.ts`; CI fails when it is out of date (`--check`). A change here is a change to the public API: before 1.0 it needs a CHANGELOG entry, and after 1.0 a removed or changed signature needs a major version (see docs/support.md).",
     "",
   ];
   for (const entry of entries) {
@@ -97,6 +97,7 @@ export function apiReport(pkg = JSON.parse(readFileSync(path.join(repo, "package
     for (const symbol of exports) {
       const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
       const printed = (target.declarations ?? []).map((d) => printDeclaration(d, symbol.name)).filter((s): s is string => Boolean(s));
+      if ((target.declarations ?? []).some((d) => ts.getJSDocDeprecatedTag(d))) printed.unshift("/** @deprecated */");
       if (!printed.length) printed.push(`/* ${symbol.name}: declared outside this package */`);
       out.push(...printed);
     }

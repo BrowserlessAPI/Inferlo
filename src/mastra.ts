@@ -50,7 +50,11 @@ export type MastraStreamPart = AISdkStreamPart;
 
 const MASTRA = { code: "IL5034", tools: "Use function tools (createTool() from @mastra/core/tools, or toMastraTools())" };
 
-/** The AI SDK's prompt, as Mastra sends it, as Inferlo messages. */
+/**
+ * The AI SDK's prompt, as Mastra sends it, as Inferlo messages.
+ *
+ * @deprecated Internal helper, removed before 1.0. Pass the prompt to the model from `toMastraModel()`, which converts it.
+ */
 export function mastraPromptToMessages(prompt: readonly Record<string, any>[]): Message[] {
   return aiSdkPromptToMessages(prompt, MASTRA.code);
 }

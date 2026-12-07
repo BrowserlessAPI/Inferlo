@@ -8,7 +8,8 @@
  *
  * This entry point never loads the router, database or jobs code.
  */
-export { createAI, cosineSimilarity, extractJson } from "./index.ts";
+export { createAI, cosineSimilarity } from "./index.ts";
+export { extractJson } from "./deprecated.ts";
 export { tool, isTool, ToolBuilder } from "./tool.ts";
 export { aiSdk } from "./ai-sdk.ts";
 export { toAISdkModel, toAISdkTools, InferloAISdkModel } from "./ai-sdk-model.ts";

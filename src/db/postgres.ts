@@ -33,6 +33,7 @@ export interface PostgresOptions {
 
 const q = (identifier: string) => `"${identifier.replace(/"/g, '""')}"`;
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function columnType(schema: AnySchema): string {
   const d = schema.def;
   switch (d.kind) {
@@ -76,10 +77,18 @@ function isVector(schema: AnySchema): boolean {
   return schema.def.kind === "vector";
 }
 
-/** The statement that enables pgvector, for models with t.vector() fields. */
+/**
+ * The statement that enables pgvector, for models with t.vector() fields.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export const VECTOR_EXTENSION = "CREATE EXTENSION IF NOT EXISTS vector";
 
-/** True when a statement creates a vector column, so pgvector must be enabled first. */
+/**
+ * True when a statement creates a vector column, so pgvector must be enabled first.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function needsVectorExtension(statements: readonly string[]): boolean {
   return statements.some((s) => /^(CREATE TABLE|ALTER TABLE)\b[\s\S]* vector\(\d+\)/.test(s));
 }
@@ -90,13 +99,18 @@ function literal(value: unknown): string {
   return `'${String(typeof value === "object" ? JSON.stringify(value) : value).replace(/'/g, "''")}'`;
 }
 
-/** The column's SQL DEFAULT expression, or undefined when it has no fixed default (function defaults run in JavaScript). */
+/**
+ * The column's SQL DEFAULT expression, or undefined when it has no fixed default (function defaults run in JavaScript).
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function defaultSql(schema: AnySchema): string | undefined {
   const d = schema.def;
   if (!d.hasDefault || typeof d.defaultValue === "function") return undefined;
   return `${literal(d.defaultValue)}${isJson(schema) ? "::jsonb" : ""}`;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function columnDefinition(model: AnyModel, field: string, schema: AnySchema, forAlter = false): string {
   const d = schema.def;
   let sql = `${q(columnName(field))} ${columnType(schema)}`;
@@ -112,12 +126,14 @@ export function columnDefinition(model: AnyModel, field: string, schema: AnySche
   return sql;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export const SYSTEM_COLUMNS: [column: string, definition: string][] = [
   ["id", `"id" uuid PRIMARY KEY`],
   ["created_at", `"created_at" timestamptz NOT NULL DEFAULT now()`],
   ["updated_at", `"updated_at" timestamptz NOT NULL DEFAULT now()`],
 ];
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function createTableSql(model: AnyModel): string[] {
   const cols = SYSTEM_COLUMNS.map(([, definition]) => definition);
   for (const [field, schema] of Object.entries(model.fields as Record<string, AnySchema>)) cols.push(columnDefinition(model, field, schema));
@@ -128,7 +144,11 @@ function indexSql(model: AnyModel): string[] {
   return modelIndexes(model).map(([, sql]) => sql);
 }
 
-/** [index name, CREATE INDEX statement] for every unique, indexed or ref field. */
+/**
+ * [index name, CREATE INDEX statement] for every unique, indexed or ref field.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function modelIndexes(model: AnyModel): [name: string, sql: string][] {
   const out: [string, string][] = [];
   for (const [field, schema] of Object.entries(model.fields as Record<string, AnySchema>)) {
@@ -150,7 +170,11 @@ export function modelIndexes(model: AnyModel): [name: string, sql: string][] {
   return out;
 }
 
-/** Order models so referenced tables are created first. */
+/**
+ * Order models so referenced tables are created first.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/postgres` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function sortByReferences(models: AnyModel[]): AnyModel[] {
   const byName = new Map(models.map((m) => [m.name, m]));
   const out: AnyModel[] = [];

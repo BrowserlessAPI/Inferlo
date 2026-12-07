@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createApp, InferloError, job, memory, mockProvider, model, retryDelayMs, route, t, type AppDb, type Db, type JobInput } from "../src/index.ts";
+import { createApp, InferloError, job, memory, mockProvider, model, route, t, type AppDb, type Db, type JobInput } from "../src/index.ts";
+import { retryDelayMs } from "../src/jobs.ts";
 
 const Note = model("job_notes", { title: t.string().max(200), words: t.int().optional() });
 const models = [Note] as const;

@@ -66,7 +66,11 @@ function outputText(output: unknown): string {
   return String(output ?? "");
 }
 
-/** The Agents SDK's input items as Inferlo messages. Consecutive function calls belong to one assistant turn. */
+/**
+ * The Agents SDK's input items as Inferlo messages. Consecutive function calls belong to one assistant turn.
+ *
+ * @deprecated Internal helper, removed before 1.0. Pass the input to the model from `toOpenAIAgentsModel()`, which converts it.
+ */
 export function agentInputToMessages(input: ModelRequest["input"], systemInstructions?: string): Message[] {
   const messages: Message[] = systemInstructions ? [{ role: "system", content: systemInstructions }] : [];
   const items: Item[] = typeof input === "string" ? [{ role: "user", content: input }] : (input as Item[]);

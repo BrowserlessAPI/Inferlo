@@ -33,6 +33,27 @@ describe("api report", () => {
     assert.match(report, /^function createApp</m);
     assert.match(report, /^class InferloError extends Error \{/m);
     assert.doesNotMatch(report, /declared outside this package/);
+    assert.match(report, /^\/\*\* @deprecated \*\/\nfunction docsUrl\(code: string\): string;$/m);
+    assert.doesNotMatch(report, /^\/\*\* @deprecated \*\/\nfunction createApp/m);
     assert.ok(report === readFileSync(path.join(repo, "api-report.md"), "utf8"), "api-report.md is out of date: run node scripts/api-report.ts and commit it");
+  });
+
+  test("every deprecated export is listed in docs/support.md with its entry point", () => {
+    const report = readFileSync(path.join(repo, "api-report.md"), "utf8");
+    const support = readFileSync(path.join(repo, "docs", "support.md"), "utf8");
+    let entry = "";
+    const deprecated: string[] = [];
+    const lines = report.split("\n");
+    lines.forEach((line, i) => {
+      if (line.startsWith("## ")) entry = line.slice(3);
+      if (line === "/** @deprecated */") deprecated.push(`${entry}: ${/^(?:function|const|let|class|interface|type) (\w+)/.exec(lines[i + 1]!)![1]}`);
+    });
+    assert.ok(deprecated.length > 0);
+    const section = support.slice(support.indexOf("### Deprecated exports"));
+    for (const item of deprecated) {
+      const [from, name] = item.split(": ") as [string, string];
+      const row = section.split("\n").find((l) => l.startsWith(`| \`${from}\``));
+      assert.ok(row && row.includes(`\`${name}\``), `${name} from ${from} is deprecated but not listed under "Deprecated exports" in docs/support.md`);
+    }
   });
 });

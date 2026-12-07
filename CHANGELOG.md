@@ -9,6 +9,15 @@ All notable changes are listed here. Inferlo follows [semantic versioning](https
 - PostgreSQL 15 is now the oldest supported PostgreSQL. PostgreSQL 14 reached its end of life upstream on 2026-11-12 and is no longer tested; CI runs PostgreSQL 15, 16, 17, 18 and latest, and the pgvector, Drizzle, TypeORM, Kysely, Knex, MikroORM, postgres.js, Better Auth, Sequelize and Prisma jobs run their oldest supported versions on PostgreSQL 15. Inferlo did not change for this, so apps still on PostgreSQL 14 keep working with this release, but upgrade the database (to 15 or newer, supported upstream until 2027-11-11 and later) before relying on fixes for it. See [Support policy](docs/support.md).
 - NATS JetStream events now need nats-server 2.14 or newer: NATS patches only its two newest lines (2.15 and 2.14), and 2.11 and 2.12 get no more releases. The NATS CI job runs on 2.14 and latest.
 
+### Deprecated
+
+- API freeze review: every export of every entry point in api-report.md was reviewed for internal helpers and duplicate APIs before 1.0. These internal helpers are deprecated and will be removed before 1.0 (the list, with replacements, is in [Support policy](docs/support.md#deprecated-exports)); they keep working until then. `columnName`, `docsUrl`, `extractJson` and `retryDelayMs` from `@browserlessapi/inferlo` (and `extractJson` from `@browserlessapi/inferlo/ai`) log one warning per process naming the replacement. The SQL helpers of `@browserlessapi/inferlo/postgres`, `/mysql` and `/sqlite` (`createTableSql`, `columnDefinition`, `modelIndexes` and the rest), `mastraPromptToMessages` from `/mastra` and `agentInputToMessages` from `/openai-agents` are marked `@deprecated` in their types. api-report.md marks every deprecated export with `/** @deprecated */`, and a test checks that each is listed in docs/support.md. Kept after review and now documented: the type guards (`isRoute`, `isAgent`, `isEvalSuite` and the others, in [Testing](docs/testing.md)) and `safeEqual` (in [API keys](docs/auth.md#api-keys)). Migration:
+  - `docsUrl(error.code)` becomes `error.docs`.
+  - `extractJson(text)` becomes structured output: `const { object } = await ai.generate({ model, prompt, output: t.object({ ... }) })`, or `JSON.parse(text)` for text you know is JSON.
+  - `columnName("createdBy")` becomes `app.describe().models.find((m) => m.name === "notes")!.fields.createdBy.column`.
+  - `retryDelayMs(attempt)` becomes `(await app.jobs.get(id))!.runAt`, the time the job's next attempt runs.
+  - `createTableSql(model)` and the other SQL helpers become `planMigration(models, previous, { dialect }).statements`, or `inferlo migrate`.
+
 ### Changed
 
 - The public API is listed in `api-report.md`: every export of every entry point (41) with its type signature as the published `.d.ts` files declare it. `node scripts/api-report.ts` (`npm run api-report`) writes it, and CI fails with `--check` when it is out of date, so every change to the public API is visible in review before the API is frozen for 1.0. The script uses the TypeScript compiler API of the version in package-lock.json, which TypeScript 7 does not have, so it and its test are checked with `tsconfig.api-report.json` in the Node.js jobs.
@@ -17,6 +26,7 @@ All notable changes are listed here. Inferlo follows [semantic versioning](https
 
 ### Fixed
 
+- docs/auth.md has its "API keys" heading back: the `bearer()` and `hashToken()` example appeared under "Passport.js".
 - `app.agents.waiting()` on the Redis job store lists runs that started waiting in the same millisecond in the order they stopped (the waiting set is scored in microseconds).
 
 ### Added

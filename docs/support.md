@@ -51,6 +51,24 @@ Public APIs are never removed or renamed without a deprecation first:
 
 Runtime, database and framework versions follow their upstream end of life instead (below).
 
+### Deprecated exports
+
+Before the API is frozen for 1.0, every export in [api-report.md](../api-report.md) was reviewed. These were internal helpers exported by mistake; they are deprecated (marked `/** @deprecated */` in api-report.md) and will be removed before 1.0. Each keeps working until then.
+
+| Entry point | Deprecated exports | Use instead |
+|---|---|---|
+| `@browserlessapi/inferlo` | `columnName`, `docsUrl`, `extractJson`, `retryDelayMs` | the `column` of each field in `app.describe().models`; `error.docs` on an `InferloError`; `ai.generate({ output })` or `JSON.parse`; a job's `runAt` from `app.jobs.get(id)`. Each logs one warning per process. |
+| `@browserlessapi/inferlo/ai` | `extractJson` | `ai.generate({ output })` or `JSON.parse` (logs one warning per process) |
+| `@browserlessapi/inferlo/postgres` | `columnDefinition`, `columnType`, `createTableSql`, `defaultSql`, `modelIndexes`, `needsVectorExtension`, `sortByReferences`, `SYSTEM_COLUMNS`, `VECTOR_EXTENSION` | `planMigration(models, previous)` or `inferlo migrate` for the SQL of your models |
+| `@browserlessapi/inferlo/mysql` | `columnDefinition`, `columnType`, `constraintName`, `createTableSql`, `defaultSql`, `foreignKeySql`, `modelIndexes`, `sortByReferences` | `planMigration(models, previous, { dialect: "mysql" })` or `inferlo migrate` |
+| `@browserlessapi/inferlo/sqlite` | `columnDefinition`, `createTableSql`, `kindOf`, `likeToGlob`, `literal`, `modelIndexes`, `sortByReferences`, `SQL_TYPE` | `planMigration(models, previous, { dialect: "sqlite" })` or `inferlo migrate` |
+| `@browserlessapi/inferlo/mastra` | `mastraPromptToMessages` | pass the prompt to the model from `toMastraModel()`, which converts it |
+| `@browserlessapi/inferlo/openai-agents` | `agentInputToMessages` | pass the input to the model from `toOpenAIAgentsModel()`, which converts it |
+
+The database, Mastra and OpenAI Agents helpers are used by Inferlo itself on every call, so they are marked in their types only and log no warning.
+
+Reviewed and kept: the type guards `isRoute`, `isModule`, `isJob`, `isCron`, `isEvent`, `isPermissions`, `isTool`, `isAgent` and `isEvalSuite` (one per kind of definition, for tests and tools that look through a file's exports; see [Testing](testing.md)), `safeEqual` (constant-time comparison of secrets; see [Authentication](auth.md#api-keys)), and `MigrationSnapshotV1` (the type of snapshots written by Inferlo 0.2.0, which `planMigration` still accepts).
+
 ## Supported runtimes, databases and frameworks
 
 Every version range below is tested in CI on its oldest supported and its latest version, and every PostgreSQL major version still supported upstream is tested. A weekly CI run tests new upstream releases even when Inferlo did not change.

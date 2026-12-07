@@ -37,6 +37,7 @@ const q = (identifier: string) => `"${identifier.replace(/"/g, '""')}"`;
 
 type Kind = "text" | "integer" | "real" | "boolean" | "date" | "json";
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function kindOf(schema: AnySchema): Kind {
   switch (schema.def.kind) {
     case "int":
@@ -60,6 +61,7 @@ export function kindOf(schema: AnySchema): Kind {
   }
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export const SQL_TYPE: Record<Kind, string> = { text: "TEXT", integer: "INTEGER", real: "REAL", boolean: "INTEGER", date: "TEXT", json: "TEXT" };
 
 /** A JavaScript value as SQLite stores it. */
@@ -72,12 +74,14 @@ function toSqlite(kind: Kind | undefined, value: unknown): unknown {
   return value;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function literal(kind: Kind, value: unknown): string {
   const v = toSqlite(kind, value);
   if (typeof v === "number" && Number.isFinite(v)) return String(v);
   return `'${String(v).replace(/'/g, "''")}'`;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function columnDefinition(field: string, schema: AnySchema, forAlter = false): string {
   const d = schema.def;
   const kind = kindOf(schema);
@@ -93,6 +97,7 @@ export function columnDefinition(field: string, schema: AnySchema, forAlter = fa
   return sql;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function createTableSql(model: AnyModel): string {
   const cols = [`"id" TEXT PRIMARY KEY NOT NULL`, `"created_at" TEXT NOT NULL`, `"updated_at" TEXT NOT NULL`];
   for (const [field, schema] of Object.entries(model.fields as Record<string, AnySchema>)) cols.push(columnDefinition(field, schema));
@@ -103,7 +108,11 @@ function indexSql(model: AnyModel): string[] {
   return modelIndexes(model).map(([, sql]) => sql);
 }
 
-/** [index name, CREATE INDEX statement] for each unique, indexed and reference field. */
+/**
+ * [index name, CREATE INDEX statement] for each unique, indexed and reference field.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function modelIndexes(model: AnyModel): [string, string][] {
   const out: [string, string][] = [];
   for (const [field, schema] of Object.entries(model.fields as Record<string, AnySchema>)) {
@@ -118,6 +127,7 @@ export function modelIndexes(model: AnyModel): [string, string][] {
   return out;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function sortByReferences(models: AnyModel[]): AnyModel[] {
   const byName = new Map(models.map((m) => [m.name, m]));
   const out: AnyModel[] = [];
@@ -136,7 +146,11 @@ export function sortByReferences(models: AnyModel[]): AnyModel[] {
   return out;
 }
 
-/** A LIKE pattern (% and _, backslash escapes) as a case-sensitive GLOB pattern. SQLite's LIKE ignores ASCII case. */
+/**
+ * A LIKE pattern (% and _, backslash escapes) as a case-sensitive GLOB pattern. SQLite's LIKE ignores ASCII case.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/sqlite` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function likeToGlob(pattern: string): string {
   let out = "";
   for (let i = 0; i < pattern.length; i++) {

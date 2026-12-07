@@ -1,6 +1,6 @@
 # API report
 
-Every export of every entry point of `@browserlessapi/inferlo`, with its type signature from the published `.d.ts` files (comments removed, sorted by name). Written by `node scripts/api-report.ts`; CI fails when it is out of date (`--check`). A change here is a change to the public API: before 1.0 it needs a CHANGELOG entry, and after 1.0 a removed or changed signature needs a major version (see docs/support.md).
+Every export of every entry point of `@browserlessapi/inferlo`, with its type signature from the published `.d.ts` files (comments removed, sorted by name; deprecated exports are marked `/** @deprecated */` and listed in docs/support.md). Written by `node scripts/api-report.ts`; CI fails when it is out of date (`--check`). A change here is a change to the public API: before 1.0 it needs a CHANGELOG entry, and after 1.0 a removed or changed signature needs a major version (see docs/support.md).
 
 ## @browserlessapi/inferlo
 
@@ -602,6 +602,7 @@ interface CloseOptions {
     delayMs?: number;
     timeoutMs?: number;
 }
+/** @deprecated */
 function columnName(field: string): string;
 interface CompressionConfig {
     threshold?: number;
@@ -683,6 +684,7 @@ function diskStorage(options: DiskStorageOptions): StorageStore;
 interface DiskStorageOptions {
     dir: string;
 }
+/** @deprecated */
 function docsUrl(code: string): string;
 interface EnqueueOptions {
     runAt?: Date;
@@ -808,6 +810,7 @@ interface EventTransport {
     receive(names: readonly string[], deliver: (message: EventMessage) => Promise<void>): Promise<number>;
     close?(): Promise<void>;
 }
+/** @deprecated */
 function extractJson(text: string): unknown;
 interface FileOptions {
     maxBytes?: number;
@@ -1676,6 +1679,7 @@ interface ResumeOptions {
     approve: boolean;
     note?: string;
 }
+/** @deprecated */
 function retryDelayMs(attempt: number): number;
 type ReverseRelations<M extends AnyModel, Models extends readonly AnyModel[]> = {
     [X in Models[number] as Exclude<ReverseKey<X, M["name"]>, keyof M["fields"] | keyof Relations<M> | "id" | "createdAt" | "updatedAt">]: X;
@@ -2375,6 +2379,7 @@ interface BedrockOptions {
 function cosineSimilarity(a: number[], b: number[]): number;
 function createAI(config?: AIConfig): AI;
 const env: EnvFn;
+/** @deprecated */
 function extractJson(text: string): unknown;
 function fromUIMessages(messages: readonly {
     role: "system" | "user" | "assistant";
@@ -3511,6 +3516,7 @@ type MastraCallWarning = AISdkCallWarning;
 type MastraContent = AISdkContent;
 type MastraGenerateResult = AISdkGenerateResult;
 type MastraModelOptions = AISdkModelOptions;
+/** @deprecated */
 function mastraPromptToMessages(prompt: readonly Record<string, any>[]): Message[];
 type MastraStreamPart = AISdkStreamPart;
 function toMastraModel(ai: AI, options?: MastraModelOptions): InferloMastraModel;
@@ -3524,12 +3530,19 @@ function toMastraTools(tools: readonly (ToolDef | RouteDef)[], options?: {
 13 exports.
 
 ```ts
+/** @deprecated */
 function columnDefinition(field: string, schema: AnySchema, forAlter?: boolean): string;
+/** @deprecated */
 function columnType(schema: AnySchema): string;
+/** @deprecated */
 function constraintName(name: string): string;
+/** @deprecated */
 function createTableSql(model: AnyModel): string;
+/** @deprecated */
 function defaultSql(schema: AnySchema): string | undefined;
+/** @deprecated */
 function foreignKeySql(table: string, field: string, schema: AnySchema): string;
+/** @deprecated */
 function modelIndexes(model: AnyModel): [
     string,
     string
@@ -3557,6 +3570,7 @@ interface MysqlQueryable {
         unknown
     ]>;
 }
+/** @deprecated */
 function sortByReferences(models: AnyModel[]): AnyModel[];
 ```
 
@@ -3625,6 +3639,7 @@ function toNextHandlers(app: Pick<App<any>, "fetch">, options?: NextHandlersOpti
 5 exports.
 
 ```ts
+/** @deprecated */
 function agentInputToMessages(input: ModelRequest["input"], systemInstructions?: string): Message[];
 class InferloAgentsModel implements Model {
     readonly ai: AI;
@@ -3686,14 +3701,20 @@ function pinoLogger(logger: PinoLike): Logger;
 11 exports.
 
 ```ts
+/** @deprecated */
 function columnDefinition(model: AnyModel, field: string, schema: AnySchema, forAlter?: boolean): string;
+/** @deprecated */
 function columnType(schema: AnySchema): string;
+/** @deprecated */
 function createTableSql(model: AnyModel): string[];
+/** @deprecated */
 function defaultSql(schema: AnySchema): string | undefined;
+/** @deprecated */
 function modelIndexes(model: AnyModel): [
     name: string,
     sql: string
 ][];
+/** @deprecated */
 function needsVectorExtension(statements: readonly string[]): boolean;
 function postgres(options?: PostgresOptions): Adapter;
 interface PostgresOptions {
@@ -3702,11 +3723,14 @@ interface PostgresOptions {
     max?: number;
     debug?: boolean;
 }
+/** @deprecated */
 function sortByReferences(models: AnyModel[]): AnyModel[];
+/** @deprecated */
 const SYSTEM_COLUMNS: [
     column: string,
     definition: string
 ][];
+/** @deprecated */
 const VECTOR_EXTENSION: unknown;
 ```
 
@@ -3821,16 +3845,24 @@ function sentryOnError(sentry: SentryLike): OnError;
 10 exports.
 
 ```ts
+/** @deprecated */
 function columnDefinition(field: string, schema: AnySchema, forAlter?: boolean): string;
+/** @deprecated */
 function createTableSql(model: AnyModel): string;
+/** @deprecated */
 function kindOf(schema: AnySchema): Kind;
+/** @deprecated */
 function likeToGlob(pattern: string): string;
+/** @deprecated */
 function literal(kind: Kind, value: unknown): string;
+/** @deprecated */
 function modelIndexes(model: AnyModel): [
     string,
     string
 ][];
+/** @deprecated */
 function sortByReferences(models: AnyModel[]): AnyModel[];
+/** @deprecated */
 const SQL_TYPE: Record<Kind, string>;
 function sqlite(options?: SqliteOptions): Adapter;
 interface SqliteOptions {

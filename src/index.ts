@@ -23,7 +23,7 @@ export type { Register, Context, RouteDef, RouteInput, RouteOptions, Auth, Metho
 export { t, Schema, ObjectSchema, ArraySchema, RefSchema, ValidationError, toJSONSchema } from "./schema.ts";
 export type { Infer, InferInput, Issue, JSONSchema, ParseResult, Shape, AnySchema, FileOptions } from "./schema.ts";
 
-export { model, Model, columnName } from "./model.ts";
+export { model, Model } from "./model.ts";
 export type { Row, CreateInput, UpdateInput, AnyModel, ModelOptions } from "./model.ts";
 
 export { memory } from "./db/memory.ts";
@@ -45,7 +45,8 @@ export type {
   PlanMigrationOptions,
 } from "./db/migrate.ts";
 
-export { createAI, cosineSimilarity, extractJson, openai, openaiCompatible, anthropic, gemini, mistral, azureOpenAI, vertexAI, ollama, mockProvider, ProviderError, uiChatBody, fromUIMessages } from "./ai/index.ts";
+export { extractJson } from "./ai/deprecated.ts";
+export { createAI, cosineSimilarity, openai, openaiCompatible, anthropic, gemini, mistral, azureOpenAI, vertexAI, ollama, mockProvider, ProviderError, uiChatBody, fromUIMessages } from "./ai/index.ts";
 export { tool, isTool, ToolBuilder } from "./ai/tool.ts";
 export { aiSdk } from "./ai/ai-sdk.ts";
 export { bedrock } from "./ai/bedrock.ts";
@@ -93,7 +94,8 @@ export type {
 
 export type { RateLimit, RateLimitConfig } from "./rate-limit.ts";
 export type { RedisClient } from "./redis.ts";
-export { job, isJob, retryDelayMs } from "./jobs.ts";
+export { job, isJob } from "./jobs.ts";
+export { retryDelayMs, columnName, docsUrl } from "./deprecated.ts";
 export { cron, isCron } from "./cron.ts";
 export { agent, agentFinished, isAgent, pause } from "./agents.ts";
 export { evalSuite, isEvalSuite, runEvals } from "./evals.ts";
@@ -131,7 +133,7 @@ export type { Sessions, SessionsOptions, SessionData, SessionCookieOptions, Sess
 export { env, setEnv } from "./env.ts";
 export { config } from "./config.ts";
 export type { Config, ConfigOptions } from "./config.ts";
-export { InferloError, httpError, notFound, forbidden, badRequest, docsUrl } from "./errors.ts";
+export { InferloError, httpError, notFound, forbidden, badRequest } from "./errors.ts";
 export { serviceClient, ServiceCallError } from "./service-client.ts";
 export type { ServiceClient, ServiceClientOptions, CallInput, CallOptions, CallContext, CallResult, TypedRoute } from "./service-client.ts";
 export { serve, toNodeHandler, toNodeUpgradeHandler, fromNodeRequest } from "./serve.ts";

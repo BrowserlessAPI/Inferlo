@@ -411,6 +411,9 @@ server.use("/api", toNodeHandler(app));         // after Passport, so Inferlo ro
 - Inferlo reads `req.user` from the Node.js request the app was given, so the app must run through `toNodeHandler` (or `fromNodeRequest`) after `passport.session()`. Through `app.listen()` or `app.fetch()` there is no Express request, and private routes answer 500 IL6046 with that fix. WebSocket upgrades do not pass through Express middleware, so `route.ws` routes see no Passport user.
 - Invalid options raise IL6045 at startup. Tested with Passport 0.6.0 (the first release that regenerates the session at login) and the latest Passport, on Express 4 and 5, in `test/passport.test.ts`.
 
+## API keys
+
+Store only a hash of each key, and look the hash up in `bearer()`:
 
 ```ts
 import { bearer, hashToken, createToken } from "@browserlessapi/inferlo";
@@ -430,6 +433,17 @@ await db.api_keys.insert({ userId, hash: await hashToken(token) });
 ```
 
 `bearer()` reads `Authorization: Bearer <token>` and falls back to an `x-api-key` header.
+
+To compare a secret you keep yourself (a shared key from an environment variable, a signature you computed), use `safeEqual(a, b)`: it takes the same time whatever position the strings differ at, so the comparison does not leak the secret through timing. `===` stops at the first difference.
+
+```ts
+import { bearer, safeEqual } from "@browserlessapi/inferlo";
+import { settings } from "./config.ts"; // PARTNER_API_KEY in config({ schema, secrets })
+
+createApp({
+  auth: bearer((token) => (safeEqual(token, settings.PARTNER_API_KEY) ? { id: "partner", email: "partner@example.com", name: "Partner", roles: ["partner"] } : null)),
+});
+```
 
 ## Passwords
 

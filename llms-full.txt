@@ -1600,6 +1600,9 @@ server.use("/api", toNodeHandler(app));         // after Passport, so Inferlo ro
 - Inferlo reads `req.user` from the Node.js request the app was given, so the app must run through `toNodeHandler` (or `fromNodeRequest`) after `passport.session()`. Through `app.listen()` or `app.fetch()` there is no Express request, and private routes answer 500 IL6046 with that fix. WebSocket upgrades do not pass through Express middleware, so `route.ws` routes see no Passport user.
 - Invalid options raise IL6045 at startup. Tested with Passport 0.6.0 (the first release that regenerates the session at login) and the latest Passport, on Express 4 and 5, in `test/passport.test.ts`.
 
+## API keys
+
+Store only a hash of each key, and look the hash up in `bearer()`:
 
 ```ts
 import { bearer, hashToken, createToken } from "@browserlessapi/inferlo";
@@ -1619,6 +1622,17 @@ await db.api_keys.insert({ userId, hash: await hashToken(token) });
 ```
 
 `bearer()` reads `Authorization: Bearer <token>` and falls back to an `x-api-key` header.
+
+To compare a secret you keep yourself (a shared key from an environment variable, a signature you computed), use `safeEqual(a, b)`: it takes the same time whatever position the strings differ at, so the comparison does not leak the secret through timing. `===` stops at the first difference.
+
+```ts
+import { bearer, safeEqual } from "@browserlessapi/inferlo";
+import { settings } from "./config.ts"; // PARTNER_API_KEY in config({ schema, secrets })
+
+createApp({
+  auth: bearer((token) => (safeEqual(token, settings.PARTNER_API_KEY) ? { id: "partner", email: "partner@example.com", name: "Partner", roles: ["partner"] } : null)),
+});
+```
 
 ## Passwords
 
@@ -4017,6 +4031,17 @@ test("creates a note", async () => {
 - `mockProvider({ respond })` makes AI calls deterministic.
 - `readEvents(res)` parses streaming (SSE) responses.
 - `createApp({ validateResponses: "error" })` makes an answer that does not match the route's `response` schema fail with 500 IL2016, so tests catch it (outside production the default only logs it; see [Response validation](routes.md#response-validation)).
+
+To check that a file exports what it should, each kind of definition has a type guard: `isRoute`, `isModule`, `isJob`, `isCron`, `isEvent`, `isPermissions`, `isTool`, `isAgent` and `isEvalSuite`. They are true only for values made with `route`, `module`, `job`, `cron`, `event`, `permissions`, `tool(...).handle(...)`, `agent` and `evalSuite`.
+
+```ts
+import { isAgent, isEvalSuite } from "@browserlessapi/inferlo";
+import * as agents from "../src/agents.ts";
+import * as evals from "../evals/support.eval.ts";
+
+assert.ok(isAgent(agents.support), "support is made with agent(...)");
+const suites = Object.values(evals).filter(isEvalSuite);
+```
 
 Run with `node --test` or `bun test`.
 
@@ -7532,6 +7557,24 @@ Public APIs are never removed or renamed without a deprecation first:
 4. It is removed no earlier than the next major version (before 1.0: no earlier than the next minor version, listed under "Breaking").
 
 Runtime, database and framework versions follow their upstream end of life instead (below).
+
+### Deprecated exports
+
+Before the API is frozen for 1.0, every export in [api-report.md](../api-report.md) was reviewed. These were internal helpers exported by mistake; they are deprecated (marked `/** @deprecated */` in api-report.md) and will be removed before 1.0. Each keeps working until then.
+
+| Entry point | Deprecated exports | Use instead |
+|---|---|---|
+| `@browserlessapi/inferlo` | `columnName`, `docsUrl`, `extractJson`, `retryDelayMs` | the `column` of each field in `app.describe().models`; `error.docs` on an `InferloError`; `ai.generate({ output })` or `JSON.parse`; a job's `runAt` from `app.jobs.get(id)`. Each logs one warning per process. |
+| `@browserlessapi/inferlo/ai` | `extractJson` | `ai.generate({ output })` or `JSON.parse` (logs one warning per process) |
+| `@browserlessapi/inferlo/postgres` | `columnDefinition`, `columnType`, `createTableSql`, `defaultSql`, `modelIndexes`, `needsVectorExtension`, `sortByReferences`, `SYSTEM_COLUMNS`, `VECTOR_EXTENSION` | `planMigration(models, previous)` or `inferlo migrate` for the SQL of your models |
+| `@browserlessapi/inferlo/mysql` | `columnDefinition`, `columnType`, `constraintName`, `createTableSql`, `defaultSql`, `foreignKeySql`, `modelIndexes`, `sortByReferences` | `planMigration(models, previous, { dialect: "mysql" })` or `inferlo migrate` |
+| `@browserlessapi/inferlo/sqlite` | `columnDefinition`, `createTableSql`, `kindOf`, `likeToGlob`, `literal`, `modelIndexes`, `sortByReferences`, `SQL_TYPE` | `planMigration(models, previous, { dialect: "sqlite" })` or `inferlo migrate` |
+| `@browserlessapi/inferlo/mastra` | `mastraPromptToMessages` | pass the prompt to the model from `toMastraModel()`, which converts it |
+| `@browserlessapi/inferlo/openai-agents` | `agentInputToMessages` | pass the input to the model from `toOpenAIAgentsModel()`, which converts it |
+
+The database, Mastra and OpenAI Agents helpers are used by Inferlo itself on every call, so they are marked in their types only and log no warning.
+
+Reviewed and kept: the type guards `isRoute`, `isModule`, `isJob`, `isCron`, `isEvent`, `isPermissions`, `isTool`, `isAgent` and `isEvalSuite` (one per kind of definition, for tests and tools that look through a file's exports; see [Testing](testing.md)), `safeEqual` (constant-time comparison of secrets; see [Authentication](auth.md#api-keys)), and `MigrationSnapshotV1` (the type of snapshots written by Inferlo 0.2.0, which `planMigration` still accepts).
 
 ## Supported runtimes, databases and frameworks
 

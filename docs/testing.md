@@ -28,4 +28,15 @@ test("creates a note", async () => {
 - `readEvents(res)` parses streaming (SSE) responses.
 - `createApp({ validateResponses: "error" })` makes an answer that does not match the route's `response` schema fail with 500 IL2016, so tests catch it (outside production the default only logs it; see [Response validation](routes.md#response-validation)).
 
+To check that a file exports what it should, each kind of definition has a type guard: `isRoute`, `isModule`, `isJob`, `isCron`, `isEvent`, `isPermissions`, `isTool`, `isAgent` and `isEvalSuite`. They are true only for values made with `route`, `module`, `job`, `cron`, `event`, `permissions`, `tool(...).handle(...)`, `agent` and `evalSuite`.
+
+```ts
+import { isAgent, isEvalSuite } from "@browserlessapi/inferlo";
+import * as agents from "../src/agents.ts";
+import * as evals from "../evals/support.eval.ts";
+
+assert.ok(isAgent(agents.support), "support is made with agent(...)");
+const suites = Object.values(evals).filter(isEvalSuite);
+```
+
 Run with `node --test` or `bun test`.

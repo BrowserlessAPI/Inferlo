@@ -67,7 +67,11 @@ function kindOf(schema: AnySchema): Kind {
   }
 }
 
-/** The MySQL column type. Strings that are unique or indexed need a length: their .max(), else VARCHAR(255). */
+/**
+ * The MySQL column type. Strings that are unique or indexed need a length: their .max(), else VARCHAR(255).
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function columnType(schema: AnySchema): string {
   const d = schema.def;
   switch (d.kind) {
@@ -114,7 +118,11 @@ function literal(value: unknown): string {
   return `'${String(typeof value === "object" ? JSON.stringify(value) : value).replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
 }
 
-/** The DEFAULT of a field with a fixed default, as MySQL takes it: a literal, or an expression in parentheses for JSON and TEXT columns. */
+/**
+ * The DEFAULT of a field with a fixed default, as MySQL takes it: a literal, or an expression in parentheses for JSON and TEXT columns.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function defaultSql(schema: AnySchema): string | undefined {
   const d = schema.def;
   if (!d.hasDefault || typeof d.defaultValue === "function") return undefined;
@@ -125,6 +133,7 @@ export function defaultSql(schema: AnySchema): string | undefined {
   return fixed instanceof Date ? literal(fixed.toISOString().slice(0, 23).replace("T", " ")) : literal(fixed);
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function columnDefinition(field: string, schema: AnySchema, forAlter = false): string {
   const d = schema.def;
   const col = q(columnName(field));
@@ -139,7 +148,11 @@ export function columnDefinition(field: string, schema: AnySchema, forAlter = fa
   return sql;
 }
 
-/** The FOREIGN KEY constraint of a t.ref field, as in CREATE TABLE and ALTER TABLE ... ADD. */
+/**
+ * The FOREIGN KEY constraint of a t.ref field, as in CREATE TABLE and ALTER TABLE ... ADD.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function foreignKeySql(table: string, field: string, schema: AnySchema): string {
   const col = columnName(field);
   return `CONSTRAINT ${q(constraintName(`${table}_${col}_fkey`))} FOREIGN KEY (${q(col)}) REFERENCES ${q(schema.def.refTable!)} (\`id\`) ON DELETE ${(schema.def.onDelete ?? "restrict").toUpperCase()}`;
@@ -153,7 +166,11 @@ function foreignKeys(model: AnyModel): string[] {
   return out;
 }
 
-/** MySQL names are at most 64 characters. */
+/**
+ * MySQL names are at most 64 characters.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function constraintName(name: string): string {
   if (name.length <= 64) return name;
   let hash = 0;
@@ -161,6 +178,7 @@ export function constraintName(name: string): string {
   return `${name.slice(0, 55)}_${hash.toString(16).padStart(8, "0")}`;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function createTableSql(model: AnyModel): string {
   const cols = ["`id` CHAR(36) NOT NULL PRIMARY KEY", "`created_at` DATETIME(3) NOT NULL", "`updated_at` DATETIME(3) NOT NULL"];
   for (const [field, schema] of Object.entries(model.fields as Record<string, AnySchema>)) cols.push(columnDefinition(field, schema));
@@ -168,7 +186,11 @@ export function createTableSql(model: AnyModel): string {
   return `CREATE TABLE IF NOT EXISTS ${q(model.name)} (\n  ${cols.join(",\n  ")}\n) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin`;
 }
 
-/** [index name, CREATE INDEX statement]. MySQL indexes foreign key columns itself. */
+/**
+ * [index name, CREATE INDEX statement]. MySQL indexes foreign key columns itself.
+ *
+ * @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models.
+ */
 export function modelIndexes(model: AnyModel): [string, string][] {
   const out: [string, string][] = [];
   for (const [field, schema] of Object.entries(model.fields as Record<string, AnySchema>)) {
@@ -185,6 +207,7 @@ export function modelIndexes(model: AnyModel): [string, string][] {
   return out;
 }
 
+/** @deprecated Internal to Inferlo's migrations, removed from `@browserlessapi/inferlo/mysql` before 1.0. Use `planMigration(models, previous, { dialect })` or `inferlo migrate` for the SQL of your models. */
 export function sortByReferences(models: AnyModel[]): AnyModel[] {
   const byName = new Map(models.map((m) => [m.name, m]));
   const out: AnyModel[] = [];
