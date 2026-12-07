@@ -31,6 +31,10 @@ export interface Pricing {
   input: number;
   /** USD per million output tokens. */
   output: number;
+  /** USD per million input tokens read from the provider's prompt cache (usage.cachedInputTokens). Default: input. */
+  cachedInput?: number;
+  /** USD per million input tokens written to the prompt cache (Anthropic, usage.cacheWriteTokens). Default: input. */
+  cacheWrite?: number;
 }
 
 export interface Usage {
@@ -50,6 +54,10 @@ export interface Usage {
   prompt?: string;
   /** True when the answer came from the cache (ai.generate({ cache })): no model was called, tokens and cost are 0. */
   cached?: boolean;
+  /** Input tokens the provider read from its prompt cache (part of inputTokens, priced at pricing.cachedInput). */
+  cachedInputTokens?: number;
+  /** Input tokens written to the provider's prompt cache (Anthropic; part of inputTokens, priced at pricing.cacheWrite). */
+  cacheWriteTokens?: number;
 }
 
 export interface AIConfig {
@@ -85,6 +93,11 @@ export interface AIConfig {
    * Calls add their own with ai.generate({ guardrails }); the strictest of each limit applies.
    */
   guardrails?: Record<string, Guardrails>;
+  /**
+   * Prompt caching for every call (true), or for calls to the aliases listed (["support"]): the system prompt and
+   * the tools are marked cacheable (Anthropic's cache_control). A call's own promptCache option wins.
+   */
+  promptCache?: boolean | readonly string[];
 }
 
 export interface GenerateOptions<O extends AnySchema | StandardSchema | undefined> {
@@ -126,6 +139,12 @@ export interface GenerateOptions<O extends AnySchema | StandardSchema | undefine
   cache?: { ttlMs: number; tags?: readonly string[] };
   /** Guardrails for this call, on top of the alias's and "*" from createAI({ guardrails }); the strictest applies. */
   guardrails?: Guardrails;
+  /**
+   * Ask the provider to cache the system prompt and the tools, so later calls that start the same way cost less and
+   * answer sooner (Anthropic: cache_control breakpoints, kept about 5 minutes). OpenAI and Gemini cache long prompts
+   * on their own. Cached tokens are in usage.cachedInputTokens either way. Default: createAI({ promptCache }).
+   */
+  promptCache?: boolean;
 }
 
 /** One tool call the model made, with what the route returned. */
@@ -387,6 +406,24 @@ async function sha256(text: string): Promise<string> {
 }
 
 /** { prompt: "name@version" } for usage, when the options came from prompt.render(). */
+/** createAI({ promptCache }): true, false, or aliases of this AI (IL5059 otherwise). */
+function checkPromptCache(value: unknown, aliases: string[]): boolean | readonly string[] | undefined {
+  if (value === undefined || typeof value === "boolean") return value;
+  const unknown = Array.isArray(value) ? value.filter((a) => typeof a !== "string" || !aliases.includes(a)) : undefined;
+  if (unknown && !unknown.length) return value as string[];
+  throw new InferloError("IL5059", `createAI({ promptCache }) must be true, false or a list of model aliases${unknown ? `; not aliases: ${unknown.map(String).join(", ")}` : ""}.`, {
+    fix: 'Use promptCache: true for every call, or promptCache: ["support"] with aliases from models.',
+  });
+}
+
+/** Adds one model call's usage to a total, keeping the prompt cache counts only when there are some. */
+function addUsage(total: ProviderUsage, usage: ProviderUsage): void {
+  total.inputTokens += usage.inputTokens;
+  total.outputTokens += usage.outputTokens;
+  if (usage.cachedInputTokens) total.cachedInputTokens = (total.cachedInputTokens ?? 0) + usage.cachedInputTokens;
+  if (usage.cacheWriteTokens) total.cacheWriteTokens = (total.cacheWriteTokens ?? 0) + usage.cacheWriteTokens;
+}
+
 function promptOf(options: { promptId?: unknown }): { prompt?: string } {
   return typeof options.promptId === "string" && options.promptId ? { prompt: options.promptId } : {};
 }
@@ -542,6 +579,8 @@ export function createAI(config?: AIConfig): AI {
     span.setAttribute("gen_ai.response.model", usage.model.slice(colon + 1));
     span.setAttribute("gen_ai.usage.input_tokens", usage.inputTokens);
     span.setAttribute("gen_ai.usage.output_tokens", usage.outputTokens);
+    if (usage.cachedInputTokens) span.setAttribute("gen_ai.usage.cache_read.input_tokens", usage.cachedInputTokens);
+    if (usage.cacheWriteTokens) span.setAttribute("gen_ai.usage.cache_creation.input_tokens", usage.cacheWriteTokens);
     span.setAttribute("inferlo.ai.cost_usd", usage.cost);
   };
 
@@ -575,7 +614,19 @@ export function createAI(config?: AIConfig): AI {
   const cost = (id: string, usage: ProviderUsage) => {
     const price = config?.pricing?.[id];
     if (!price) return 0;
-    return (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1_000_000;
+    const read = usage.cachedInputTokens ?? 0;
+    const write = usage.cacheWriteTokens ?? 0;
+    const fresh = Math.max(0, usage.inputTokens - read - write);
+    return (fresh * price.input + read * (price.cachedInput ?? price.input) + write * (price.cacheWrite ?? price.input) + usage.outputTokens * price.output) / 1_000_000;
+  };
+  const promptCacheConfig = checkPromptCache(config?.promptCache, Object.keys(aliases));
+  /** Whether a call to `requested` asks the provider to cache its system prompt and tools. */
+  const promptCacheOf = (options: { promptCache?: boolean }, requested: string): boolean => {
+    if (options.promptCache !== undefined) {
+      if (typeof options.promptCache !== "boolean") throw new InferloError("IL5059", "promptCache must be true or false.", { status: 400, fix: "Use ai.generate({ promptCache: true }) to cache the system prompt and tools." });
+      return options.promptCache;
+    }
+    return promptCacheConfig === true || (Array.isArray(promptCacheConfig) && promptCacheConfig.includes(requested));
   };
 
   const record = async (usage: Usage) => {
@@ -647,7 +698,7 @@ export function createAI(config?: AIConfig): AI {
       const cacheOption = options.cache === undefined ? undefined : checkAICache(options.cache, Boolean(options.tools?.length));
 
       const call = () => withFallback(targets, async (target) => {
-        const total = { inputTokens: 0, outputTokens: 0 };
+        const total: ProviderUsage = { inputTokens: 0, outputTokens: 0 };
         const steps: Step[] = [];
         const convo = messages.map((m) => ({ ...m }));
         let repairsLeft = schema ? Math.max(0, options.repairAttempts ?? 1) : 0;
@@ -667,6 +718,7 @@ export function createAI(config?: AIConfig): AI {
               json: Boolean(schema),
               jsonSchema,
               tools: specs,
+              ...(promptCacheOf(options, requested) ? { promptCache: true } : {}),
               signal: options.signal,
             });
           } catch (error) {
@@ -676,8 +728,7 @@ export function createAI(config?: AIConfig): AI {
             }
             throw error;
           }
-          total.inputTokens += response.usage.inputTokens;
-          total.outputTokens += response.usage.outputTokens;
+          addUsage(total, response.usage);
           const step: Step = { text: response.text, toolCalls: [], usage: response.usage };
           steps.push(step);
 
@@ -826,7 +877,7 @@ export function createAI(config?: AIConfig): AI {
         let sent = false;
         let toolsRan = false;
         const steps: Step[] = [];
-        const total = { inputTokens: 0, outputTokens: 0 };
+        const total: ProviderUsage = { inputTokens: 0, outputTokens: 0 };
         let answered: Target | undefined;
         const usageNow = (target: Target): Usage => ({ requested, model: target.id, ...total, cost: cost(target.id, total), for: options.for, kind: "stream", durationMs: Date.now() - started, ...promptOf(options) });
         try {
@@ -846,7 +897,7 @@ export function createAI(config?: AIConfig): AI {
               // Blocked terms: text that could still become one is held back until the next chunk or the step's end.
               const checked = streamGuard(guardrails);
               try {
-                for await (const part of target.provider.stream({ model: target.model, messages: convo, temperature: options.temperature, maxTokens, tools: prepared.specs, signal: options.signal })) {
+                for await (const part of target.provider.stream({ model: target.model, messages: convo, temperature: options.temperature, maxTokens, tools: prepared.specs, ...(promptCacheOf(options, requested) ? { promptCache: true } : {}), signal: options.signal })) {
                   if (typeof part === "string") {
                     if (!part) continue;
                     text += part;
@@ -861,8 +912,7 @@ export function createAI(config?: AIConfig): AI {
                 if (rest) yield { type: "text", text: rest };
               } catch (error) {
                 if (error instanceof InferloError && error.code === "IL5043") {
-                  total.inputTokens += usage.inputTokens;
-                  total.outputTokens += usage.outputTokens;
+                  addUsage(total, usage);
                   await record(usageNow(target));
                 }
                 if (error instanceof ProviderError && error.retryable && !sent && !toolsRan && i < targets.length - 1) {
@@ -875,8 +925,7 @@ export function createAI(config?: AIConfig): AI {
                 }
                 throw error;
               }
-              total.inputTokens += usage.inputTokens;
-              total.outputTokens += usage.outputTokens;
+              addUsage(total, usage);
               const step: Step = { text, toolCalls: [], usage };
               steps.push(step);
               if (!prepared.specs || !toolCalls.length) {
@@ -1140,6 +1189,7 @@ export function createAI(config?: AIConfig): AI {
           temperature: options.temperature,
           maxTokens: options.maxTokens,
           tools: options.tools?.length ? options.tools : undefined,
+          ...(promptCacheOf({}, requested) ? { promptCache: true } : {}),
           signal: options.signal,
         });
         const usage: Usage = { requested, model: target.id, ...response.usage, cost: cost(target.id, response.usage), for: options.for, kind: "generate", durationMs: Date.now() - started };

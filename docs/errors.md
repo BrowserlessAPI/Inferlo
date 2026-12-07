@@ -348,6 +348,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL5058
 **MCP tool call failed** (status 424). The remote MCP server ran the tool call and reported it as failed (`isError`). The call goes back to the model as a failed tool result with the server's message, so the model can correct its arguments or answer without it. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
+### IL5059
+**Invalid `promptCache` option** (status 400 for a call). `ai.generate({ promptCache })` and `ai.stream({ promptCache })` take `true` or `false`; `createAI({ promptCache })` takes `true`, `false` or a list of aliases from `models`, such as `["support"]`. The message names the values that are not aliases. See [Prompt caching](ai.md#prompt-caching).
+
 ## App configuration (6xxx)
 
 ### IL6001

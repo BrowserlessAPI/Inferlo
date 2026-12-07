@@ -201,7 +201,7 @@ Invalid options raise IL6020. Metrics are off by default; new projects turn them
 | `inferlo_job_runs_total` | counter | `job`, `outcome` (`done`, `retried` or `failed`) |
 | `inferlo_job_duration_seconds` | histogram | `job` |
 | `inferlo_ai_calls_total` | counter | `requested` (the alias or model you asked for), `model` (the `provider:model` that answered), `kind` (`generate`, `stream` or `embed`) |
-| `inferlo_ai_tokens_total` | counter | `requested`, `model`, `type` (`input` or `output`) |
+| `inferlo_ai_tokens_total` | counter | `requested`, `model`, `type` (`input`, `output`, or `cached_input`: the part of `input` read from the provider's [prompt cache](ai.md#prompt-caching)) |
 | `inferlo_ai_cost_usd_total` | counter | `requested`, `model` (from `ai.pricing`; 0 without prices) |
 | `inferlo_ai_call_duration_seconds` | histogram | `requested`, `model` |
 

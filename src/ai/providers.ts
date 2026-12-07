@@ -66,12 +66,40 @@ export interface ProviderRequest {
   jsonSchema?: Record<string, unknown>;
   /** Tools the model may call. */
   tools?: ToolSpec[];
+  /**
+   * Mark the system prompt and the tools as cacheable on providers that cache prompts only when asked (Anthropic's
+   * cache_control). Providers that cache on their own (OpenAI, Gemini) ignore it.
+   */
+  promptCache?: boolean;
   signal?: AbortSignal;
 }
 
 export interface ProviderUsage {
+  /** Every input token, including cachedInputTokens and cacheWriteTokens. */
   inputTokens: number;
   outputTokens: number;
+  /** Input tokens read from the provider's prompt cache (billed at the cachedInput price). Absent when none. */
+  cachedInputTokens?: number;
+  /** Input tokens written to the provider's prompt cache (Anthropic; billed at the cacheWrite price). Absent when none. */
+  cacheWriteTokens?: number;
+}
+
+/** OpenAI-style usage, with the cached part of the prompt (prompt_tokens_details.cached_tokens). Internal. */
+function chatUsage(usage: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null } | undefined): ProviderUsage {
+  const cached = usage?.prompt_tokens_details?.cached_tokens ?? 0;
+  return { inputTokens: usage?.prompt_tokens ?? 0, outputTokens: usage?.completion_tokens ?? 0, ...(cached > 0 ? { cachedInputTokens: cached } : {}) };
+}
+
+/** Anthropic usage: input_tokens leaves out the tokens read from and written to the cache, so they are added. Internal. */
+function anthropicUsage(usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined): ProviderUsage {
+  const read = usage?.cache_read_input_tokens ?? 0;
+  const write = usage?.cache_creation_input_tokens ?? 0;
+  return {
+    inputTokens: (usage?.input_tokens ?? 0) + read + write,
+    outputTokens: usage?.output_tokens ?? 0,
+    ...(read > 0 ? { cachedInputTokens: read } : {}),
+    ...(write > 0 ? { cacheWriteTokens: write } : {}),
+  };
 }
 
 export interface ProviderResponse {
@@ -242,13 +270,13 @@ function chatCompletions(options: OpenAICompatibleOptions, variant: ChatCompleti
       const response = await post(name, fetchImpl, `${base}/chat/completions`, await headersFor(), body(r, false), r.signal);
       const data = (await response.json()) as {
         choices?: { message?: { content?: string | null; tool_calls?: { id: string; function?: { name?: string; arguments?: string } }[] } }[];
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null };
       };
       const message = data.choices?.[0]?.message;
       const toolCalls = (message?.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function?.name ?? "", input: parseArguments(call.function?.arguments) }));
       return {
         text: message?.content ?? "",
-        usage: { inputTokens: data.usage?.prompt_tokens ?? 0, outputTokens: data.usage?.completion_tokens ?? 0 },
+        usage: chatUsage(data.usage),
         ...(toolCalls.length ? { toolCalls } : {}),
       };
     },
@@ -259,7 +287,7 @@ function chatCompletions(options: OpenAICompatibleOptions, variant: ChatCompleti
         if (data === "[DONE]") break;
         const chunk = JSON.parse(data) as {
           choices?: { delta?: { content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] } }[];
-          usage?: { prompt_tokens?: number; completion_tokens?: number };
+          usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null };
         };
         const delta = chunk.choices?.[0]?.delta;
         if (delta?.content) yield delta.content;
@@ -271,7 +299,7 @@ function chatCompletions(options: OpenAICompatibleOptions, variant: ChatCompleti
           if (part.function?.name) call.name += part.function.name;
           if (part.function?.arguments) call.args += part.function.arguments;
         }
-        if (chunk.usage) yield { usage: { inputTokens: chunk.usage.prompt_tokens ?? 0, outputTokens: chunk.usage.completion_tokens ?? 0 } };
+        if (chunk.usage) yield { usage: chatUsage(chunk.usage) };
       }
       const toolCalls = calls.filter(Boolean).map((call) => ({ id: call.id, name: call.name, input: parseArguments(call.args) }));
       if (toolCalls.length) yield { toolCalls };
@@ -439,8 +467,13 @@ export function anthropic(options: {
       messages: anthropicMessages(r.messages),
       stream,
     };
-    if (system) out.system = system;
-    if (r.tools?.length) out.tools = r.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema }));
+    // Prompt caching: a cache_control breakpoint after the tools and after the system prompt caches both as a prefix.
+    if (system) out.system = r.promptCache ? [{ type: "text", text: system, cache_control: { type: "ephemeral" } }] : system;
+    if (r.tools?.length) {
+      const tools: Record<string, unknown>[] = r.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema }));
+      if (r.promptCache) tools[tools.length - 1]!.cache_control = { type: "ephemeral" };
+      out.tools = tools;
+    }
     if (r.temperature !== undefined) out.temperature = r.temperature;
     // Structured outputs: the answer's text is JSON that matches the schema.
     if (r.json && r.jsonSchema && options.nativeStructuredOutput !== false) out.output_config = { format: { type: "json_schema", schema: anthropicOutputSchema(r.jsonSchema) } };
@@ -453,15 +486,16 @@ export function anthropic(options: {
       const response = await post(name, fetchImpl, `${base}/v1/messages`, headers, body(r, false), r.signal);
       const data = (await response.json()) as {
         content?: { type: string; text?: string; id?: string; name?: string; input?: unknown }[];
-        usage?: { input_tokens?: number; output_tokens?: number };
+        usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
       };
       const text = (data.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
       const toolCalls = (data.content ?? []).filter((c) => c.type === "tool_use").map((c) => ({ id: c.id ?? "", name: c.name ?? "", input: c.input ?? {} }));
-      return { text, usage: { inputTokens: data.usage?.input_tokens ?? 0, outputTokens: data.usage?.output_tokens ?? 0 }, ...(toolCalls.length ? { toolCalls } : {}) };
+      return { text, usage: anthropicUsage(data.usage), ...(toolCalls.length ? { toolCalls } : {}) };
     },
     async *stream(r) {
       const response = await post(name, fetchImpl, `${base}/v1/messages`, headers, body(r, true), r.signal);
-      const usage = { inputTokens: 0, outputTokens: 0 };
+      let usage: ProviderUsage = { inputTokens: 0, outputTokens: 0 };
+      let started: Parameters<typeof anthropicUsage>[0] = {};
       // tool_use blocks start with the id and name; their input arrives as pieces of JSON.
       const calls = new Map<number, { id: string; name: string; json: string }>();
       for await (const data of sseData(response.body!)) {
@@ -470,7 +504,7 @@ export function anthropic(options: {
           index?: number;
           content_block?: { type?: string; id?: string; name?: string };
           delta?: { type?: string; text?: string; partial_json?: string };
-          message?: { usage?: { input_tokens?: number } };
+          message?: { usage?: Parameters<typeof anthropicUsage>[0] };
           usage?: { output_tokens?: number };
         };
         if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && event.delta.text) yield event.delta.text;
@@ -481,8 +515,8 @@ export function anthropic(options: {
           const call = calls.get(event.index ?? -1);
           if (call) call.json += event.delta.partial_json ?? "";
         }
-        if (event.type === "message_start") usage.inputTokens = event.message?.usage?.input_tokens ?? 0;
-        if (event.type === "message_delta") usage.outputTokens = event.usage?.output_tokens ?? 0;
+        if (event.type === "message_start") (started = event.message?.usage ?? {}), (usage = anthropicUsage(started));
+        if (event.type === "message_delta") usage = anthropicUsage({ ...started, output_tokens: event.usage?.output_tokens ?? 0 });
       }
       yield { usage };
       if (calls.size) yield { toolCalls: [...calls.values()].map((call) => ({ id: call.id, name: call.name, input: parseArguments(call.json) })) };

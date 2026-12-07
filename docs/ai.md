@@ -624,9 +624,35 @@ await ai.generate({ model: "support", prompt: body.question, guardrails: { maxTo
 - Invalid guardrails (unknown options, a key that is not an alias or `"*"`, numbers below 1, unknown `redact` kinds) raise IL5044 when the app starts.
 - Pattern matching cannot catch every way to write personal data or a term; treat guardrails as one layer next to the model provider's own safety settings and your route's `auth` and validation.
 
+## Prompt caching
+
+Long system prompts, tool lists and RAG context are sent again on every call. Providers can cache the start of a prompt so repeated calls cost less and answer sooner:
+
+```ts
+const ai = createAI({
+  providers: { anthropic: anthropic({ apiKey }), openai: openai({ apiKey: openaiKey }) },
+  models: { support: "anthropic:claude-sonnet-4-5", fast: "openai:gpt-5-mini" },
+  promptCache: ["support"], // or true for every call
+  pricing: {
+    "anthropic:claude-sonnet-4-5": { input: 3, output: 15, cachedInput: 0.3, cacheWrite: 3.75 },
+    "openai:gpt-5-mini": { input: 0.25, output: 2, cachedInput: 0.025 },
+  },
+});
+
+const { usage } = await ai.generate({ model: "support", system: longInstructions, prompt, tools: [lookupOrder, refundOrder] });
+usage.cachedInputTokens; // input tokens read from the cache
+```
+
+- **Anthropic** caches only what a request marks. With `promptCache`, Inferlo marks the system prompt and the tools with `cache_control` breakpoints, so calls that start with the same tools and system prompt read them from the cache (for about five minutes after the last use). Prompts shorter than the model's minimum (1024 tokens or more, depending on the model) are not cached. Keep what changes per request (the user's question, retrieved passages) out of `system`.
+- **OpenAI and Gemini** cache long prompts on their own; `promptCache` changes nothing in their requests, and their cached tokens are reported either way.
+- `promptCache` is set per call (`ai.generate({ promptCache: true })`, also in `ai.stream`), or in `createAI({ promptCache })` for every call (`true`) or for the aliases listed; a call's own value wins. It also applies to durable agents and framework integrations that call those aliases. Invalid values are IL5059.
+- **Usage.** `inputTokens` counts every input token, cached or not. `cachedInputTokens` is the part read from the cache, and `cacheWriteTokens` (Anthropic) the part written to it; both are left out when 0, also on each step's `usage`. Metrics count cached input as `inferlo_ai_tokens_total{type="cached_input"}`, and traces carry `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens`.
+- **Cost.** `pricing` takes `cachedInput` and `cacheWrite` (USD per million tokens) next to `input` and `output`; without them cached tokens cost the `input` price. Inferlo ships no prices because they change: copy them from the provider's price list.
+- This is the provider's cache of the prompt. To skip the model call entirely for an identical request, see [Caching answers](#caching-answers).
+
 ## Usage and budgets
 
-Every call reports a `Usage` record (`requested`, `model` that answered, `inputTokens`, `outputTokens`, `cost`, `for`, `kind`, `durationMs`) to `onUsage`. Store it to bill customers. When `for` is set, `allow` is called first; returning false raises IL5004 (HTTP 402).
+Every call reports a `Usage` record (`requested`, `model` that answered, `inputTokens`, `outputTokens`, `cost`, `for`, `kind`, `durationMs`, and `cachedInputTokens` and `cacheWriteTokens` when the provider's [prompt cache](#prompt-caching) was used) to `onUsage`. Store it to bill customers. When `for` is set, `allow` is called first; returning false raises IL5004 (HTTP 402).
 
 ## Tracing
 

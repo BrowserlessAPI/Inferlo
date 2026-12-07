@@ -114,7 +114,7 @@ export interface AppMetrics {
   request(method: string, route: string, status: number, seconds: number): void;
   inFlight(delta: number): void;
   job(name: string, outcome: "done" | "retried" | "failed", seconds: number): void;
-  ai(usage: { requested: string; model: string; kind: string; inputTokens: number; outputTokens: number; cost: number; durationMs: number }): void;
+  ai(usage: { requested: string; model: string; kind: string; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cost: number; durationMs: number }): void;
   /** The Prometheus text exposition of every metric. */
   render(): string;
 }
@@ -151,7 +151,7 @@ export function createMetrics(info: { app: string; version: string; inferlo: str
     inferlo_job_runs_total: ["counter", "Job attempts run in this process, by job and outcome (done, retried or failed)."],
     inferlo_job_duration_seconds: ["histogram", "Time each job attempt took, by job."],
     inferlo_ai_calls_total: ["counter", "AI calls by requested alias or model, the model that answered, and kind (generate, stream or embed)."],
-    inferlo_ai_tokens_total: ["counter", "AI tokens by requested alias or model, the model that answered, and type (input or output)."],
+    inferlo_ai_tokens_total: ["counter", "AI tokens by requested alias or model, the model that answered, and type (input, output, or cached_input: the part of input read from the provider's prompt cache)."],
     inferlo_ai_cost_usd_total: ["counter", "AI cost in US dollars from ai.pricing, by requested alias or model and the model that answered."],
     inferlo_ai_call_duration_seconds: ["histogram", "Time each AI call took, by requested alias or model and the model that answered."],
   };
@@ -175,6 +175,7 @@ export function createMetrics(info: { app: string; version: string; inferlo: str
       add("inferlo_ai_calls_total", { ...labels, kind: usage.kind }, 1);
       add("inferlo_ai_tokens_total", { ...labels, type: "input" }, usage.inputTokens);
       add("inferlo_ai_tokens_total", { ...labels, type: "output" }, usage.outputTokens);
+      if (usage.cachedInputTokens) add("inferlo_ai_tokens_total", { ...labels, type: "cached_input" }, usage.cachedInputTokens);
       add("inferlo_ai_cost_usd_total", labels, usage.cost);
       observe("inferlo_ai_call_duration_seconds", labels, usage.durationMs / 1000);
     },

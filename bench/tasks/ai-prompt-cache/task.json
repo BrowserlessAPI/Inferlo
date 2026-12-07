@@ -1,0 +1,4 @@
+{
+  "title": "Prompt caching for a long support prompt",
+  "prompt": "Create src/lib/support-ai.ts for use outside the Inferlo app. Without createApp, use Inferlo's standalone AI module to create an AI client and export it as `ai`, with one provider named \"anthropic\" (API key from the ANTHROPIC_API_KEY environment variable) and the alias \"support\" for claude-sonnet-4-5. Calls to the \"support\" alias must use the provider's prompt cache for the system prompt, and cost must be tracked with these prices in USD per million tokens: input 3, output 15, cached input reads 0.30, cache writes 3.75. Also export `const POLICY` (a long string with the support policy; any text) and `async function answer(question: string)` that asks the \"support\" model the question with POLICY as the system prompt and returns `{ text, cachedTokens, cost }`: the answer, the input tokens read from the prompt cache (0 when none) and the call's cost."
+}

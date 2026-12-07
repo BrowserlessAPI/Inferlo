@@ -190,6 +190,7 @@ interface AIConfig {
     }) => boolean | Promise<boolean>;
     tracing?: TracingConfig;
     guardrails?: Record<string, Guardrails>;
+    promptCache?: boolean | readonly string[];
 }
 function aiSdk(provider: AISdkProvider, options?: AISdkOptions): Provider;
 interface AISdkEmbeddingModel {
@@ -866,6 +867,7 @@ interface GenerateOptions<O extends AnySchema | StandardSchema | undefined> {
         tags?: readonly string[];
     };
     guardrails?: Guardrails;
+    promptCache?: boolean;
 }
 interface GenerateResult<O> {
     text: string;
@@ -1526,6 +1528,8 @@ interface PlanMigrationOptions {
 interface Pricing {
     input: number;
     output: number;
+    cachedInput?: number;
+    cacheWrite?: number;
 }
 function prompt<S extends Shape>(definition: PromptDefinition<S>): Prompt<S>;
 interface Prompt<S extends Shape> {
@@ -1588,6 +1592,7 @@ interface ProviderRequest {
     json?: boolean;
     jsonSchema?: Record<string, unknown>;
     tools?: ToolSpec[];
+    promptCache?: boolean;
     signal?: AbortSignal;
 }
 interface ProviderResponse {
@@ -2223,6 +2228,8 @@ interface Usage {
     durationMs: number;
     prompt?: string;
     cached?: boolean;
+    cachedInputTokens?: number;
+    cacheWriteTokens?: number;
 }
 class ValidationError extends InferloError {
     readonly issues: Issue[];
@@ -2312,6 +2319,7 @@ interface AIConfig {
     }) => boolean | Promise<boolean>;
     tracing?: TracingConfig;
     guardrails?: Record<string, Guardrails>;
+    promptCache?: boolean | readonly string[];
 }
 function aiSdk(provider: AISdkProvider, options?: AISdkOptions): Provider;
 interface AISdkEmbeddingModel {
@@ -2434,6 +2442,7 @@ interface GenerateOptions<O extends AnySchema | StandardSchema | undefined> {
         tags?: readonly string[];
     };
     guardrails?: Guardrails;
+    promptCache?: boolean;
 }
 interface GenerateResult<O> {
     text: string;
@@ -2624,6 +2633,8 @@ type PiiKind = "email" | "phone" | "card" | "iban" | "ip";
 interface Pricing {
     input: number;
     output: number;
+    cachedInput?: number;
+    cacheWrite?: number;
 }
 interface Provider {
     readonly name: string;
@@ -2660,6 +2671,7 @@ interface ProviderRequest {
     json?: boolean;
     jsonSchema?: Record<string, unknown>;
     tools?: ToolSpec[];
+    promptCache?: boolean;
     signal?: AbortSignal;
 }
 interface ProviderResponse {
@@ -2670,6 +2682,8 @@ interface ProviderResponse {
 interface ProviderUsage {
     inputTokens: number;
     outputTokens: number;
+    cachedInputTokens?: number;
+    cacheWriteTokens?: number;
 }
 class Schema<Out, In = Out> {
     readonly def: Def;
@@ -2882,6 +2896,8 @@ interface Usage {
     durationMs: number;
     prompt?: string;
     cached?: boolean;
+    cachedInputTokens?: number;
+    cacheWriteTokens?: number;
 }
 class ValidationError extends InferloError {
     readonly issues: Issue[];
