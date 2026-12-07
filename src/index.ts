@@ -46,6 +46,8 @@ export type {
 } from "./db/migrate.ts";
 
 export { extractJson } from "./ai/deprecated.ts";
+export { mcpTools } from "./ai/mcp-client.ts";
+export type { McpTools, McpToolsOptions } from "./ai/mcp-client.ts";
 export { createAI, cosineSimilarity, openai, openaiCompatible, anthropic, gemini, mistral, azureOpenAI, vertexAI, ollama, mockProvider, ProviderError, uiChatBody, fromUIMessages } from "./ai/index.ts";
 export { tool, isTool, ToolBuilder } from "./ai/tool.ts";
 export { aiSdk } from "./ai/ai-sdk.ts";

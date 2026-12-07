@@ -339,6 +339,15 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 ### IL5055
 **Invalid `ai.speak` options** (status 400). `text` is a non-empty string of at most 4096 characters (split longer texts into several calls); `voice` is a voice name such as `"alloy"`; `format` is `"mp3"`, `"wav"`, `"opus"`, `"aac"`, `"flac"` or `"pcm"`; `speed` is a number from 0.25 to 4; `instructions` is at most 4096 characters. See [Text to speech](ai.md#text-to-speech).
 
+### IL5056
+**Invalid `mcpTools` options.** `url` must be an absolute https URL of the server's MCP endpoint (http only for localhost) without credentials in it; `allow` must list one or more tool names, each once, made of letters, digits, `_` and `-` (starting with a letter, at most 64 characters); `headers` is an object or a function that returns one; `maxResultBytes` is a whole number from 100 to 10000000; `timeoutMs` a whole number from 1 to 600000; `fetch` a function. The message names each problem. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+
+### IL5057
+**MCP server failed** (status 502). `mcpTools()` could not use the remote MCP server: it could not be reached or did not answer within `timeoutMs`, answered with an HTTP error (401 or 403: pass its credentials in `headers`) or a JSON-RPC error, did not answer as an MCP endpoint, does not list a tool named in `allow` for these credentials (the fix lists the tools it does list), or a tool was called after `close()`. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+
+### IL5058
+**MCP tool call failed** (status 424). The remote MCP server ran the tool call and reported it as failed (`isError`). The call goes back to the model as a failed tool result with the server's message, so the model can correct its arguments or answer without it. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+
 ## App configuration (6xxx)
 
 ### IL6001

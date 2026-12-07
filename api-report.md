@@ -4,7 +4,7 @@ Every export of every entry point of `@browserlessapi/inferlo`, with its type si
 
 ## @browserlessapi/inferlo
 
-373 exports.
+376 exports.
 
 ```ts
 type AccessToken = () => string | Promise<string>;
@@ -1149,6 +1149,23 @@ interface MailTransport {
     readonly name: string;
     send(mail: OutgoingMail): Promise<void>;
 }
+function mcpTools(options: McpToolsOptions): Promise<McpTools>;
+interface McpTools {
+    readonly tools: ToolDef<Record<string, unknown>>[];
+    readonly server: {
+        name: string;
+        version: string;
+    };
+    close(): Promise<void>;
+}
+interface McpToolsOptions {
+    url: string;
+    headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+    allow: readonly string[];
+    maxResultBytes?: number;
+    timeoutMs?: number;
+    fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+}
 function memory(): Adapter;
 function memoryMail(): MemoryMailTransport;
 interface MemoryMailTransport extends MailTransport {
@@ -2260,7 +2277,7 @@ class default {
 
 ## @browserlessapi/inferlo/ai
 
-88 exports.
+91 exports.
 
 ```ts
 type AccessToken = () => string | Promise<string>;
@@ -2485,6 +2502,23 @@ interface Issue {
 }
 function isTool(value: unknown): value is ToolDef;
 type JSONSchema = Record<string, unknown>;
+function mcpTools(options: McpToolsOptions): Promise<McpTools>;
+interface McpTools {
+    readonly tools: ToolDef<Record<string, unknown>>[];
+    readonly server: {
+        name: string;
+        version: string;
+    };
+    close(): Promise<void>;
+}
+interface McpToolsOptions {
+    url: string;
+    headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+    allow: readonly string[];
+    maxResultBytes?: number;
+    timeoutMs?: number;
+    fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+}
 interface Message {
     role: "system" | "user" | "assistant" | "tool";
     content: string;

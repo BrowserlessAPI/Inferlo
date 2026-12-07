@@ -260,6 +260,32 @@ const { text, steps } = await ai.generate({ model: "fast", prompt: "Do I need an
 - In a [durable agent](agents.md#the-runs-context-in-tools), tools also get `run` (the run's `db`, `jobs`, `events`, `cache` and more, scoped to its tenant). In `ai.generate` `run` is undefined: use the route's own `ctx` there.
 - Step limit, usage per step, budgets and fallback work as for route tools below.
 
+### Tools from an MCP server
+
+`mcpTools({ url, headers, allow })` connects to a remote [MCP](https://modelcontextprotocol.io) server over Streamable HTTP and gives the tools named in `allow` to the model, next to your own tools. They work in `ai.generate`, `ai.stream` and [durable agents](agents.md) like `tool()` tools.
+
+```ts
+import { createAI, mcpTools } from "@browserlessapi/inferlo/ai";
+
+const crm = await mcpTools({
+  url: "https://crm.example.com/mcp",
+  headers: { authorization: `Bearer ${settings.CRM_TOKEN}` },
+  allow: ["findCustomer", "listInvoices"],
+});
+
+const { text } = await ai.generate({ model: "fast", prompt: "Which plan is ada@example.com on?", tools: [...crm.tools, getWeather] });
+
+await crm.close(); // ends the MCP session; call it when the app shuts down
+```
+
+- **Only allowed tools.** `allow` is required, and only the tools it names are offered to the model, in that order. A tool in `allow` that the server does not list for these credentials fails at connect with IL5057, naming the tools it does list. Names must be letters, digits, `_` and `-` (the provider limit).
+- **Arguments are checked** against the JSON Schema the server publishes for the tool (types, required fields, enums, `additionalProperties: false`, lengths, ranges, `anyOf`) before the call is sent. Invalid arguments go back to the model as a failed tool result with status 422 and IL1001, as for `tool()` tools; the server still checks every call itself.
+- **Results** are the tool's text content (other content as JSON; images and audio are named, not sent), cut to `maxResultBytes` (default 100000 bytes of UTF-8) with a note saying how much was left out, so a large answer cannot fill the model's context. A call the server reports as failed (`isError`) goes back to the model as a failed tool result with status 424 and IL5058, with the server's message.
+- **Headers** are sent with every request. Pass a function that returns them, such as `headers: async () => ({ authorization: "Bearer " + (await token()) })`, for tokens that are refreshed. Credentials never go in the `url`.
+- The `url` must use https (http only for localhost). `timeoutMs` (default 30000) limits each request; a server that cannot be reached, answers with an HTTP or JSON-RPC error, or does not answer in time fails with IL5057 (502). Answers sent as JSON or as server-sent events both work, and the server's `Mcp-Session-Id` is sent back on every request.
+- `crm.server` is the server's `{ name, version }`. `close()` ends the session (an HTTP `DELETE` when the server gave a session id); tool calls after it fail with IL5057. Connect once at startup and close after `app.close()`.
+- Inferlo's own [MCP server](mcp.md#mcp-server) works as the remote end, so one Inferlo service can give its routes to another service's model, with the routes' auth, roles and validation applied to each call.
+
 ## Tools: let the model call your routes
 
 Pass routes as `tools` and the model can call them while it works out its answer. Each tool call runs as an HTTP request to the route **as the current user**: the route's `auth`, roles and schema validation apply exactly as they do for any other client, so a model can never do more than the user could.

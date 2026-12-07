@@ -1915,6 +1915,32 @@ const { text, steps } = await ai.generate({ model: "fast", prompt: "Do I need an
 - In a [durable agent](agents.md#the-runs-context-in-tools), tools also get `run` (the run's `db`, `jobs`, `events`, `cache` and more, scoped to its tenant). In `ai.generate` `run` is undefined: use the route's own `ctx` there.
 - Step limit, usage per step, budgets and fallback work as for route tools below.
 
+### Tools from an MCP server
+
+`mcpTools({ url, headers, allow })` connects to a remote [MCP](https://modelcontextprotocol.io) server over Streamable HTTP and gives the tools named in `allow` to the model, next to your own tools. They work in `ai.generate`, `ai.stream` and [durable agents](agents.md) like `tool()` tools.
+
+```ts
+import { createAI, mcpTools } from "@browserlessapi/inferlo/ai";
+
+const crm = await mcpTools({
+  url: "https://crm.example.com/mcp",
+  headers: { authorization: `Bearer ${settings.CRM_TOKEN}` },
+  allow: ["findCustomer", "listInvoices"],
+});
+
+const { text } = await ai.generate({ model: "fast", prompt: "Which plan is ada@example.com on?", tools: [...crm.tools, getWeather] });
+
+await crm.close(); // ends the MCP session; call it when the app shuts down
+```
+
+- **Only allowed tools.** `allow` is required, and only the tools it names are offered to the model, in that order. A tool in `allow` that the server does not list for these credentials fails at connect with IL5057, naming the tools it does list. Names must be letters, digits, `_` and `-` (the provider limit).
+- **Arguments are checked** against the JSON Schema the server publishes for the tool (types, required fields, enums, `additionalProperties: false`, lengths, ranges, `anyOf`) before the call is sent. Invalid arguments go back to the model as a failed tool result with status 422 and IL1001, as for `tool()` tools; the server still checks every call itself.
+- **Results** are the tool's text content (other content as JSON; images and audio are named, not sent), cut to `maxResultBytes` (default 100000 bytes of UTF-8) with a note saying how much was left out, so a large answer cannot fill the model's context. A call the server reports as failed (`isError`) goes back to the model as a failed tool result with status 424 and IL5058, with the server's message.
+- **Headers** are sent with every request. Pass a function that returns them, such as `headers: async () => ({ authorization: "Bearer " + (await token()) })`, for tokens that are refreshed. Credentials never go in the `url`.
+- The `url` must use https (http only for localhost). `timeoutMs` (default 30000) limits each request; a server that cannot be reached, answers with an HTTP or JSON-RPC error, or does not answer in time fails with IL5057 (502). Answers sent as JSON or as server-sent events both work, and the server's `Mcp-Session-Id` is sent back on every request.
+- `crm.server` is the server's `{ name, version }`. `close()` ends the session (an HTTP `DELETE` when the server gave a session id); tool calls after it fail with IL5057. Connect once at startup and close after `app.close()`.
+- Inferlo's own [MCP server](mcp.md#mcp-server) works as the remote end, so one Inferlo service can give its routes to another service's model, with the routes' auth, roles and validation applied to each call.
+
 ## Tools: let the model call your routes
 
 Pass routes as `tools` and the model can call them while it works out its answer. Each tool call runs as an HTTP request to the route **as the current user**: the route's `auth`, roles and schema validation apply exactly as they do for any other client, so a model can never do more than the user could.
@@ -3695,6 +3721,10 @@ claude mcp add --transport http my-app https://api.example.com/mcp --header "Aut
 ```
 
 Set `createApp({ mcp: false })` to disable it, or `mcp: "/custom-path"` to move it.
+
+## MCP client
+
+To let a model call the tools of another MCP server (a CRM, a ticket system, another Inferlo service), connect with `mcpTools({ url, headers, allow })` and pass its `tools` to `ai.generate`, `ai.stream` or a durable agent. Only the tools in `allow` are offered, their arguments are checked against the server's JSON Schemas, and results are size-limited. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ## OpenAPI
 
@@ -7997,6 +8027,15 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL5055
 **Invalid `ai.speak` options** (status 400). `text` is a non-empty string of at most 4096 characters (split longer texts into several calls); `voice` is a voice name such as `"alloy"`; `format` is `"mp3"`, `"wav"`, `"opus"`, `"aac"`, `"flac"` or `"pcm"`; `speed` is a number from 0.25 to 4; `instructions` is at most 4096 characters. See [Text to speech](ai.md#text-to-speech).
+
+### IL5056
+**Invalid `mcpTools` options.** `url` must be an absolute https URL of the server's MCP endpoint (http only for localhost) without credentials in it; `allow` must list one or more tool names, each once, made of letters, digits, `_` and `-` (starting with a letter, at most 64 characters); `headers` is an object or a function that returns one; `maxResultBytes` is a whole number from 100 to 10000000; `timeoutMs` a whole number from 1 to 600000; `fetch` a function. The message names each problem. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+
+### IL5057
+**MCP server failed** (status 502). `mcpTools()` could not use the remote MCP server: it could not be reached or did not answer within `timeoutMs`, answered with an HTTP error (401 or 403: pass its credentials in `headers`) or a JSON-RPC error, did not answer as an MCP endpoint, does not list a tool named in `allow` for these credentials (the fix lists the tools it does list), or a tool was called after `close()`. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+
+### IL5058
+**MCP tool call failed** (status 424). The remote MCP server ran the tool call and reported it as failed (`isError`). The call goes back to the model as a failed tool result with the server's message, so the model can correct its arguments or answer without it. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ## App configuration (6xxx)
 

@@ -25,6 +25,10 @@ claude mcp add --transport http my-app https://api.example.com/mcp --header "Aut
 
 Set `createApp({ mcp: false })` to disable it, or `mcp: "/custom-path"` to move it.
 
+## MCP client
+
+To let a model call the tools of another MCP server (a CRM, a ticket system, another Inferlo service), connect with `mcpTools({ url, headers, allow })` and pass its `tools` to `ai.generate`, `ai.stream` or a durable agent. Only the tools in `allow` are offered, their arguments are checked against the server's JSON Schemas, and results are size-limited. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+
 ## OpenAPI
 
 `GET /openapi.json` returns an OpenAPI 3.1 document with every route, schema, auth requirement and error format. Write it to a file with `inferlo openapi --out openapi.json`, or disable with `createApp({ openapi: false })`.

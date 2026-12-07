@@ -9,6 +9,8 @@
  * This entry point never loads the router, database or jobs code.
  */
 export { createAI, cosineSimilarity } from "./index.ts";
+export { mcpTools } from "./mcp-client.ts";
+export type { McpTools, McpToolsOptions } from "./mcp-client.ts";
 export { extractJson } from "./deprecated.ts";
 export { tool, isTool, ToolBuilder } from "./tool.ts";
 export { aiSdk } from "./ai-sdk.ts";

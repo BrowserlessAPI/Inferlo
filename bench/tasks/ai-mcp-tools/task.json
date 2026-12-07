@@ -1,0 +1,4 @@
+{
+  "title": "Tools from a remote MCP server",
+  "prompt": "Create src/lib/crm.ts. Export `async function askCrm(ai: AI, question: string, options: { url: string; token: string; fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response> })`. It connects to the company CRM's MCP server at options.url (Streamable HTTP), sending the header `authorization: Bearer <token>` and passing options.fetch through when given. The model may only use the server's \"findCustomer\" tool, never any other tool of that server. Ask the \"fast\" model alias the question with that tool (at most 4 steps), always end the MCP session when done (also when the model call fails), and return the text answer."
+}

@@ -30,7 +30,7 @@ src/
   model.ts         model(), Row types
   db/              table client, memory, postgres, sqlite and mysql adapters
   ai/              createAI, providers (anthropic, openai, openaiCompatible, gemini, ollama, mock)
-  mcp.ts           MCP server (Streamable HTTP)
+  mcp.ts           MCP server (Streamable HTTP); ai/mcp-client.ts: mcpTools(), the MCP client
   graphql.ts       GraphQL endpoint over routes (@browserlessapi/inferlo/graphql, graphql peer dependency)
   openapi.ts       OpenAPI 3.1
   describe.ts      app map
