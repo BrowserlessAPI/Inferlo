@@ -265,6 +265,7 @@ const { text, steps } = await ai.generate({ model: "fast", prompt: "Do I need an
 `mcpTools({ url, headers, allow })` connects to a remote [MCP](https://modelcontextprotocol.io) server over Streamable HTTP and gives the tools named in `allow` to the model, next to your own tools. They work in `ai.generate`, `ai.stream` and [durable agents](agents.md) like `tool()` tools.
 
 ```ts
+import { createApp } from "@browserlessapi/inferlo";
 import { createAI, mcpTools } from "@browserlessapi/inferlo/ai";
 
 const crm = await mcpTools({
@@ -275,7 +276,7 @@ const crm = await mcpTools({
 
 const { text } = await ai.generate({ model: "fast", prompt: "Which plan is ada@example.com on?", tools: [...crm.tools, getWeather] });
 
-await crm.close(); // ends the MCP session; call it when the app shuts down
+export const app = createApp({ ai, mcpClients: [crm] }); // app.close() ends the session
 ```
 
 - **Only allowed tools.** `allow` is required, and only the tools it names are offered to the model, in that order. A tool in `allow` that the server does not list for these credentials fails at connect with IL5057, naming the tools it does list. Names must be letters, digits, `_` and `-` (the provider limit).
@@ -283,7 +284,8 @@ await crm.close(); // ends the MCP session; call it when the app shuts down
 - **Results** are the tool's text content (other content as JSON; images and audio are named, not sent), cut to `maxResultBytes` (default 100000 bytes of UTF-8) with a note saying how much was left out, so a large answer cannot fill the model's context. A call the server reports as failed (`isError`) goes back to the model as a failed tool result with status 424 and IL5058, with the server's message.
 - **Headers** are sent with every request. Pass a function that returns them, such as `headers: async () => ({ authorization: "Bearer " + (await token()) })`, for tokens that are refreshed. Credentials never go in the `url`.
 - The `url` must use https (http only for localhost). `timeoutMs` (default 30000) limits each request; a server that cannot be reached, answers with an HTTP or JSON-RPC error, or does not answer in time fails with IL5057 (502). Answers sent as JSON or as server-sent events both work, and the server's `Mcp-Session-Id` is sent back on every request.
-- `crm.server` is the server's `{ name, version }`. `close()` ends the session (an HTTP `DELETE` when the server gave a session id); tool calls after it fail with IL5057. Connect once at startup and close after `app.close()`.
+- `crm.server` is the server's `{ name, version }` and `crm.url` its endpoint without credentials or query string. `crm.ping()` asks the server whether it answers (an MCP ping), failing with IL5057 when it does not. `close()` ends the session (an HTTP `DELETE` when the server gave a session id); tool calls after it fail with IL5057, and calling it again does nothing.
+- **With the app.** Connect once at startup and pass the clients to `createApp({ mcpClients: [crm] })`. Then `app.close()` ends every session after the requests and jobs have finished (a session that fails to close is logged), `GET /ready` has an `mcp` check that pings every server and fails while one does not answer, and `describe()` (and `inferlo describe`, and the app map of `inferlo docs`) lists each server's url, name, version and allowed tools under `mcpClients`. Anything else in the list is IL6073. Without `createApp({ mcpClients })`, call `crm.close()` yourself after `app.close()`.
 - Inferlo's own [MCP server](mcp.md#mcp-server) works as the remote end, so one Inferlo service can give its routes to another service's model, with the routes' auth, roles and validation applied to each call.
 
 ## Tools: let the model call your routes

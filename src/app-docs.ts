@@ -164,6 +164,9 @@ export function appDocs(d: AppDescription, options: AppDocsOptions): string {
     for (const [alias, ids] of aliases) out.push(`- ${code(alias)}: ${ids.map(code).join(", then ")}`);
   }
   out.push("");
+  // describe() of an app from an older Inferlo version has no mcpClients.
+  for (const m of d.mcpClients ?? []) out.push(`- MCP server ${code(m.url)}${m.server.name ? ` (${m.server.name})` : ""}: tools ${m.tools.map(code).join(", ")}`);
+  if (d.mcpClients?.length) out.push("");
 
   const facts: string[] = [];
   if (d.endpoints.openapi) facts.push(`OpenAPI: ${code(d.endpoints.openapi)}`);

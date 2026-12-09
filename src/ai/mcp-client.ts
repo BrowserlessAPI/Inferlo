@@ -44,6 +44,10 @@ export interface McpTools {
   readonly tools: ToolDef<Record<string, unknown>>[];
   /** The server's name and version, as it reported them. */
   readonly server: { name: string; version: string };
+  /** The server's MCP endpoint without credentials or query string, such as "https://crm.example.com/mcp" (for logs and describe()). */
+  readonly url: string;
+  /** Asks the server whether it answers (an MCP ping). Fails with IL5057 when it does not, or after close(). createApp({ mcpClients }) runs it for /ready. */
+  ping(): Promise<void>;
   /** Ends the MCP session (an HTTP DELETE when the server gave a session id). Calls after close() fail with IL5057. */
   close(): Promise<void>;
 }
@@ -165,7 +169,13 @@ export async function mcpTools(options: McpToolsOptions): Promise<McpTools> {
     };
   });
 
-  return { tools, server: { name: String(init?.serverInfo?.name ?? ""), version: String(init?.serverInfo?.version ?? "") }, close: closeSession };
+  return {
+    tools,
+    server: { name: String(init?.serverInfo?.name ?? ""), version: String(init?.serverInfo?.version ?? "") },
+    url: `${url.origin}${url.pathname}`,
+    ping: async () => void (await send("ping", undefined)),
+    close: closeSession,
+  };
 }
 
 function checkOptions(options: McpToolsOptions): URL {

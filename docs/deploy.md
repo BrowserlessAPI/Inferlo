@@ -59,7 +59,7 @@ export const app = createApp({
 { "status": "not_ready", "checks": { "database": { "status": "ok", "durationMs": 2 }, "ai": { "status": "ok", "durationMs": 0 }, "search": { "status": "error", "durationMs": 5000, "error": "Timed out after 5000 ms." } } }
 ```
 
-Built-in checks: `database` runs `select 1` on Postgres (which also covers `rateLimit` and `jobQueue` with `store: "database"`; the memory database is always ready), `redis` (with `createApp({ redis })`) sends `PING` to Redis, and `ai` (when AI is configured) checks that every alias points to a configured provider. It does not call the models, so readiness probes cost nothing. A check passes when it returns or resolves, and fails when it throws, rejects or takes longer than `timeoutMs` (default 5000).
+Built-in checks: `database` runs `select 1` on Postgres (which also covers `rateLimit` and `jobQueue` with `store: "database"`; the memory database is always ready), `redis` (with `createApp({ redis })`) sends `PING` to Redis, `mcp` (with `createApp({ mcpClients })`) pings every remote MCP server (see [Tools from an MCP server](ai.md#tools-from-an-mcp-server)), and `ai` (when AI is configured) checks that every alias points to a configured provider. It does not call the models, so readiness probes cost nothing. A check passes when it returns or resolves, and fails when it throws, rejects or takes longer than `timeoutMs` (default 5000).
 
 Both endpoints are public, send `Cache-Control: no-store` and also answer `HEAD`. Failed checks show `"Check failed."` and the real error is logged, so connection strings and hostnames never reach the response; throw `httpError(503, "Replica lag too high")` to show your own message, or set `exposeErrors: true` in development. Change the paths with `health: { path: "/livez", readyPath: "/readyz" }`. `await app.checkReady()` returns the same report in code (for example in a startup script), and `inferlo describe` lists the endpoints. Invalid options, or a route that uses the same path, raise IL6014.
 
@@ -89,7 +89,7 @@ In order:
 2. For `delayMs` (default 0) requests are still served. Set it a little longer than the readiness probe period plus the time your load balancer needs to remove the instance (5 to 10 seconds is common on Kubernetes).
 3. New requests then get `503` with code IL2006 and `Connection: close`, so clients and proxies retry on another instance.
 4. In-flight requests, `ctx.waitUntil` tasks and the job workers started with `app.jobs.start()` (with their running job) finish, for at most `timeoutMs` (default 10000). If they take longer, `app.close()` logs what was still running and goes on.
-5. Servers started with `app.listen()` close (open connections are closed when the time is up), then the database.
+5. Servers started with `app.listen()` close (open connections are closed when the time is up), then the sessions of `createApp({ mcpClients })` end, then the database closes.
 
 Calling `app.close()` again returns the same promise. Keep `delayMs + timeoutMs` below the orchestrator's grace period (30 seconds on Kubernetes by default). A request counts as in flight until its handler returns; a streamed response that is still sending when the time is up is cut off when the server closes. Invalid options raise IL6015. `inferlo worker` shuts down the same way for jobs: it stops taking jobs on SIGTERM and waits for the running one.
 

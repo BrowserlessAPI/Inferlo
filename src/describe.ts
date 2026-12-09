@@ -104,6 +104,8 @@ export interface AppDescription {
   storage: string | null;
   /** How ctx.mail and app.mail send ("smtp", "memory" or a custom transport's name) and the template names, or null without createApp({ mail }). */
   mail: { transport: string; templates: string[] } | null;
+  /** Remote MCP servers from createApp({ mcpClients }): the endpoint, the server's name and version, and the tools the model may call. */
+  mcpClients: { url: string; server: { name: string; version: string }; tools: string[] }[];
 }
 
 export const INFERLO_VERSION = "0.10.0";
@@ -126,7 +128,7 @@ function field(name: string, schema: AnySchema): FieldDescription {
   return out;
 }
 
-export function describeApp(app: App<any>, options: { auth: boolean; openapi: string | false; mcp: string | false; health: string | false; ready: string | false; metrics: string | false; secureHeaders: string[]; compression: AppDescription["compression"]; requestTimeoutMs: number | false; logging: AppDescription["logging"]; description?: string; modules: ModuleInfo; versions: AppDescription["versions"]; permissions: AppDescription["permissions"] }): AppDescription {
+export function describeApp(app: App<any>, options: { auth: boolean; openapi: string | false; mcp: string | false; health: string | false; ready: string | false; metrics: string | false; secureHeaders: string[]; compression: AppDescription["compression"]; requestTimeoutMs: number | false; logging: AppDescription["logging"]; description?: string; modules: ModuleInfo; versions: AppDescription["versions"]; permissions: AppDescription["permissions"]; mcpClients?: AppDescription["mcpClients"] }): AppDescription {
   const info = options.modules;
   const graphql = graphqlInfo(app.routes);
   return {
@@ -198,6 +200,7 @@ export function describeApp(app: App<any>, options: { auth: boolean; openapi: st
     cache: app.cache.store,
     storage: app.storage.store,
     mail: app.mail.transport ? { transport: app.mail.transport, templates: [...app.mail.templates] } : null,
+    mcpClients: options.mcpClients ?? [],
     crons: app.jobs.crons.map((c) => ({ schedule: c.schedule, job: c.job.name })),
     events: app.events.list.map((e) => ({
       name: e.name,

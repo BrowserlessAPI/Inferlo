@@ -310,6 +310,7 @@ interface AppConfig<Models extends readonly AnyModel[], Modules extends readonly
     middleware?: Middleware[];
     openapi?: string | false;
     mcp?: string | false;
+    mcpClients?: readonly McpTools[];
     maxBodySize?: number;
     redis?: RedisClient;
     sockets?: SocketsConfig;
@@ -451,6 +452,14 @@ interface AppDescription {
         transport: string;
         templates: string[];
     } | null;
+    mcpClients: {
+        url: string;
+        server: {
+            name: string;
+            version: string;
+        };
+        tools: string[];
+    }[];
 }
 interface AppEvents extends Events {
     readonly list: readonly EventDef[];
@@ -1158,6 +1167,8 @@ interface McpTools {
         name: string;
         version: string;
     };
+    readonly url: string;
+    ping(): Promise<void>;
     close(): Promise<void>;
 }
 interface McpToolsOptions {
@@ -2518,6 +2529,8 @@ interface McpTools {
         name: string;
         version: string;
     };
+    readonly url: string;
+    ping(): Promise<void>;
     close(): Promise<void>;
 }
 interface McpToolsOptions {

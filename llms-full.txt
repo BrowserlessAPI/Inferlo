@@ -1920,6 +1920,7 @@ const { text, steps } = await ai.generate({ model: "fast", prompt: "Do I need an
 `mcpTools({ url, headers, allow })` connects to a remote [MCP](https://modelcontextprotocol.io) server over Streamable HTTP and gives the tools named in `allow` to the model, next to your own tools. They work in `ai.generate`, `ai.stream` and [durable agents](agents.md) like `tool()` tools.
 
 ```ts
+import { createApp } from "@browserlessapi/inferlo";
 import { createAI, mcpTools } from "@browserlessapi/inferlo/ai";
 
 const crm = await mcpTools({
@@ -1930,7 +1931,7 @@ const crm = await mcpTools({
 
 const { text } = await ai.generate({ model: "fast", prompt: "Which plan is ada@example.com on?", tools: [...crm.tools, getWeather] });
 
-await crm.close(); // ends the MCP session; call it when the app shuts down
+export const app = createApp({ ai, mcpClients: [crm] }); // app.close() ends the session
 ```
 
 - **Only allowed tools.** `allow` is required, and only the tools it names are offered to the model, in that order. A tool in `allow` that the server does not list for these credentials fails at connect with IL5057, naming the tools it does list. Names must be letters, digits, `_` and `-` (the provider limit).
@@ -1938,7 +1939,8 @@ await crm.close(); // ends the MCP session; call it when the app shuts down
 - **Results** are the tool's text content (other content as JSON; images and audio are named, not sent), cut to `maxResultBytes` (default 100000 bytes of UTF-8) with a note saying how much was left out, so a large answer cannot fill the model's context. A call the server reports as failed (`isError`) goes back to the model as a failed tool result with status 424 and IL5058, with the server's message.
 - **Headers** are sent with every request. Pass a function that returns them, such as `headers: async () => ({ authorization: "Bearer " + (await token()) })`, for tokens that are refreshed. Credentials never go in the `url`.
 - The `url` must use https (http only for localhost). `timeoutMs` (default 30000) limits each request; a server that cannot be reached, answers with an HTTP or JSON-RPC error, or does not answer in time fails with IL5057 (502). Answers sent as JSON or as server-sent events both work, and the server's `Mcp-Session-Id` is sent back on every request.
-- `crm.server` is the server's `{ name, version }`. `close()` ends the session (an HTTP `DELETE` when the server gave a session id); tool calls after it fail with IL5057. Connect once at startup and close after `app.close()`.
+- `crm.server` is the server's `{ name, version }` and `crm.url` its endpoint without credentials or query string. `crm.ping()` asks the server whether it answers (an MCP ping), failing with IL5057 when it does not. `close()` ends the session (an HTTP `DELETE` when the server gave a session id); tool calls after it fail with IL5057, and calling it again does nothing.
+- **With the app.** Connect once at startup and pass the clients to `createApp({ mcpClients: [crm] })`. Then `app.close()` ends every session after the requests and jobs have finished (a session that fails to close is logged), `GET /ready` has an `mcp` check that pings every server and fails while one does not answer, and `describe()` (and `inferlo describe`, and the app map of `inferlo docs`) lists each server's url, name, version and allowed tools under `mcpClients`. Anything else in the list is IL6073. Without `createApp({ mcpClients })`, call `crm.close()` yourself after `app.close()`.
 - Inferlo's own [MCP server](mcp.md#mcp-server) works as the remote end, so one Inferlo service can give its routes to another service's model, with the routes' auth, roles and validation applied to each call.
 
 ## Tools: let the model call your routes
@@ -7313,7 +7315,7 @@ export const app = createApp({
 { "status": "not_ready", "checks": { "database": { "status": "ok", "durationMs": 2 }, "ai": { "status": "ok", "durationMs": 0 }, "search": { "status": "error", "durationMs": 5000, "error": "Timed out after 5000 ms." } } }
 ```
 
-Built-in checks: `database` runs `select 1` on Postgres (which also covers `rateLimit` and `jobQueue` with `store: "database"`; the memory database is always ready), `redis` (with `createApp({ redis })`) sends `PING` to Redis, and `ai` (when AI is configured) checks that every alias points to a configured provider. It does not call the models, so readiness probes cost nothing. A check passes when it returns or resolves, and fails when it throws, rejects or takes longer than `timeoutMs` (default 5000).
+Built-in checks: `database` runs `select 1` on Postgres (which also covers `rateLimit` and `jobQueue` with `store: "database"`; the memory database is always ready), `redis` (with `createApp({ redis })`) sends `PING` to Redis, `mcp` (with `createApp({ mcpClients })`) pings every remote MCP server (see [Tools from an MCP server](ai.md#tools-from-an-mcp-server)), and `ai` (when AI is configured) checks that every alias points to a configured provider. It does not call the models, so readiness probes cost nothing. A check passes when it returns or resolves, and fails when it throws, rejects or takes longer than `timeoutMs` (default 5000).
 
 Both endpoints are public, send `Cache-Control: no-store` and also answer `HEAD`. Failed checks show `"Check failed."` and the real error is logged, so connection strings and hostnames never reach the response; throw `httpError(503, "Replica lag too high")` to show your own message, or set `exposeErrors: true` in development. Change the paths with `health: { path: "/livez", readyPath: "/readyz" }`. `await app.checkReady()` returns the same report in code (for example in a startup script), and `inferlo describe` lists the endpoints. Invalid options, or a route that uses the same path, raise IL6014.
 
@@ -7343,7 +7345,7 @@ In order:
 2. For `delayMs` (default 0) requests are still served. Set it a little longer than the readiness probe period plus the time your load balancer needs to remove the instance (5 to 10 seconds is common on Kubernetes).
 3. New requests then get `503` with code IL2006 and `Connection: close`, so clients and proxies retry on another instance.
 4. In-flight requests, `ctx.waitUntil` tasks and the job workers started with `app.jobs.start()` (with their running job) finish, for at most `timeoutMs` (default 10000). If they take longer, `app.close()` logs what was still running and goes on.
-5. Servers started with `app.listen()` close (open connections are closed when the time is up), then the database.
+5. Servers started with `app.listen()` close (open connections are closed when the time is up), then the sessions of `createApp({ mcpClients })` end, then the database closes.
 
 Calling `app.close()` again returns the same promise. Keep `delayMs + timeoutMs` below the orchestrator's grace period (30 seconds on Kubernetes by default). A request counts as in flight until its handler returns; a streamed response that is still sending when the time is up is cut off when the server closes. Invalid options raise IL6015. `inferlo worker` shuts down the same way for jobs: it stops taking jobs on SIGTERM and waits for the running one.
 
@@ -8058,7 +8060,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Invalid `mcpTools` options.** `url` must be an absolute https URL of the server's MCP endpoint (http only for localhost) without credentials in it; `allow` must list one or more tool names, each once, made of letters, digits, `_` and `-` (starting with a letter, at most 64 characters); `headers` is an object or a function that returns one; `maxResultBytes` is a whole number from 100 to 10000000; `timeoutMs` a whole number from 1 to 600000; `fetch` a function. The message names each problem. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ### IL5057
-**MCP server failed** (status 502). `mcpTools()` could not use the remote MCP server: it could not be reached or did not answer within `timeoutMs`, answered with an HTTP error (401 or 403: pass its credentials in `headers`) or a JSON-RPC error, did not answer as an MCP endpoint, does not list a tool named in `allow` for these credentials (the fix lists the tools it does list), or a tool was called after `close()`. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+**MCP server failed** (status 502). `mcpTools()` could not use the remote MCP server: it could not be reached or did not answer within `timeoutMs`, answered with an HTTP error (401 or 403: pass its credentials in `headers`) or a JSON-RPC error, did not answer as an MCP endpoint, does not list a tool named in `allow` for these credentials (the fix lists the tools it does list), a tool or `ping()` was called after `close()`, or `ping()` got no answer. In the `mcp` check of `GET /ready` (with `createApp({ mcpClients })`) it has status 503 and names the servers that did not answer in the log. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ### IL5058
 **MCP tool call failed** (status 424). The remote MCP server ran the tool call and reported it as failed (`isError`). The call goes back to the model as a failed tool result with the server's message, so the model can correct its arguments or answer without it. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
@@ -8277,6 +8279,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL6071
 **Email could not be sent (502).** The SMTP server could not be reached, did not offer TLS (required except for servers on this machine), presented a certificate that could not be verified, refused the login, the sender or a recipient, or did not answer within `timeoutMs`. `details.stage` says where it stopped (`connect`, `greeting`, `ehlo`, `starttls`, `auth`, `sender`, `recipient`, `data`), `details.response` has the server's reply and `details.permanent` is true for 5xx replies. When a recipient is refused, the message is sent to nobody. Check the host and port (outgoing port 25 is blocked by most clouds; use 587 or 465), the credentials (many providers want an API key or app password), that `from` is a sender the account may use, and for a private CA pass `mail({ smtp: { ca } })`. Sent from a job, the attempt is retried. Also raised on runtimes without TCP sockets: use a `transport` there. See [Email](mail.md#smtp).
+
+### IL6073
+**Invalid `mcpClients` option.** `createApp({ mcpClients })` takes a list of MCP clients from `mcpTools()`: `const crm = await mcpTools({ url, allow })`, then `createApp({ mcpClients: [crm] })`. Connect before creating the app (`mcpTools()` is async); pass the result itself, not its url or its `tools`. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ## Environment (7xxx)
 

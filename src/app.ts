@@ -17,6 +17,7 @@ import type { Adapter } from "./db/types.ts";
 import { describeApp, type AppDescription } from "./describe.ts";
 import { InferloError, didYouMean, suggest } from "./errors.ts";
 import { callTool, handleMcp, toolDefinition } from "./mcp.ts";
+import type { McpTools } from "./ai/mcp-client.ts";
 import type { AnyModel } from "./model.ts";
 import { buildOpenAPI } from "./openapi.ts";
 import { collectRoutes, type AnyContext, type AppDb, type AppUser, type Method, type RouteDef, type Socket } from "./route.ts";
@@ -180,6 +181,11 @@ export interface AppConfig<Models extends readonly AnyModel[], Modules extends r
   openapi?: string | false;
   /** Path for the MCP endpoint, or false to disable. Default "/mcp" when any route sets tool. */
   mcp?: string | false;
+  /**
+   * Remote MCP servers the app's AI calls use, from await mcpTools({ url, allow }): app.close() ends their sessions,
+   * describe() lists them with their allowed tools, and /ready pings them (the "mcp" check).
+   */
+  mcpClients?: readonly McpTools[];
   /** Maximum request body in bytes. Default 1 MiB. */
   maxBodySize?: number;
   /**
@@ -566,7 +572,8 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
   const openapiPath = config.openapi === undefined ? "/openapi.json" : config.openapi;
   const hasTools = routes.some((r) => r.options.tool);
   const mcpPath = config.mcp === undefined ? (hasTools ? "/mcp" : false) : config.mcp;
-  const health = resolveHealth(config.health, routes, [openapiPath, mcpPath], redis ? ["redis"] : []);
+  const mcpClients = checkMcpClients(config.mcpClients);
+  const health = resolveHealth(config.health, routes, [openapiPath, mcpPath], [...(redis ? ["redis"] : []), ...(mcpClients.length ? ["mcp"] : [])]);
   // apiVersion("v1", ...) routes get their own OpenAPI document at /v1/openapi.json.
   const versions = versionsOf(routes);
   const versionDocs = new Map<string, string>(openapiPath ? versions.map((v) => [versionDocPath(v, openapiPath), v]) : []);
@@ -681,6 +688,13 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
     };
   }
   if (redis) readinessChecks.redis = () => pingRedis(redis);
+  if (mcpClients.length) {
+    readinessChecks.mcp = async () => {
+      const results = await Promise.allSettled(mcpClients.map((client) => client.ping()));
+      const down = mcpClients.filter((_, i) => results[i]!.status === "rejected").map((client) => client.url);
+      if (down.length) throw new InferloError("IL5057", `MCP server ${down.join(", ")} did not answer a ping.`, { status: 503, fix: "Check that the MCP server is running and reachable from this app." });
+    };
+  }
   Object.assign(readinessChecks, health?.checks);
   const runCheck = async (name: string, check: HealthCheck): Promise<CheckResult> => {
     const started = Date.now();
@@ -1578,6 +1592,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
         }));
         await socketHub.stop().catch((error: unknown) => logger.error("WebSocket broadcasts: unsubscribing failed", error));
         await eventTransport?.close?.().catch((error: unknown) => logger.error("events transport: closing failed", error));
+        await Promise.all(mcpClients.map((client) => Promise.resolve().then(() => client.close()).catch((error: unknown) => logger.error(`MCP client ${client.url}: closing failed`, error))));
         await db.$close();
       })();
       return closed;
@@ -1599,6 +1614,7 @@ export function createApp<const Models extends readonly AnyModel[] = [], const M
         modules: moduleInfo,
         versions: versions.map((v) => ({ name: v, openapi: openapiPath ? versionDocPath(v, openapiPath) : false })),
         permissions: config.permissions?.list.map((p) => (p.roles ? { name: p.name, roles: [...p.roles] } : { name: p.name })) ?? [],
+        mcpClients: mcpClients.map((client) => ({ url: client.url, server: { name: client.server.name, version: client.server.version }, tools: client.tools.map((tool) => tool.name) })),
       });
     },
 
@@ -1648,6 +1664,21 @@ function resolveHealth(option: AppConfig<any>["health"], routes: RouteDef[], tak
     if (route) throw bad(`The health endpoint ${path} is also the route GET ${route.path}.`, `Remove the GET ${route.path} route (createApp({ health }) answers it now), or choose another health.path or health.readyPath.`);
   }
   return resolved;
+}
+
+/** createApp({ mcpClients }): a list of mcpTools() results. */
+function checkMcpClients(value: unknown): McpTools[] {
+  if (value === undefined) return [];
+  const isClient = (c: unknown): c is McpTools => {
+    const x = c as McpTools;
+    return typeof x === "object" && x !== null && Array.isArray(x.tools) && typeof x.close === "function" && typeof x.ping === "function" && typeof x.url === "string" && typeof x.server === "object" && x.server !== null;
+  };
+  if (!Array.isArray(value) || !value.every(isClient)) {
+    throw new InferloError("IL6073", "createApp({ mcpClients }) must be a list of MCP clients from mcpTools().", {
+      fix: 'Use const crm = await mcpTools({ url: "https://crm.example.com/mcp", allow: ["searchCustomers"] }), then createApp({ mcpClients: [crm] }).',
+    });
+  }
+  return [...value];
 }
 
 function checkTimeout(value: unknown, where: string): number | false {

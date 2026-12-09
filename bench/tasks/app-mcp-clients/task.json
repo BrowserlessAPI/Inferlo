@@ -1,0 +1,4 @@
+{
+  "title": "MCP client sessions closed with the app",
+  "prompt": "Create src/crm-app.ts. Export `async function buildCrmApp(options: { url: string; token: string; fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response> })` that returns an Inferlo app. It connects to the company CRM's MCP server at options.url (Streamable HTTP), sending the header `authorization: Bearer <token>` and passing options.fetch through when given, and lets models use only the server's \"findCustomer\" tool. The app has the health endpoints, its readiness check must fail while the CRM server does not answer, describe() must list the CRM server and its allowed tool, and closing the app must end the MCP session."
+}

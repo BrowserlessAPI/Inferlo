@@ -343,7 +343,7 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 **Invalid `mcpTools` options.** `url` must be an absolute https URL of the server's MCP endpoint (http only for localhost) without credentials in it; `allow` must list one or more tool names, each once, made of letters, digits, `_` and `-` (starting with a letter, at most 64 characters); `headers` is an object or a function that returns one; `maxResultBytes` is a whole number from 100 to 10000000; `timeoutMs` a whole number from 1 to 600000; `fetch` a function. The message names each problem. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ### IL5057
-**MCP server failed** (status 502). `mcpTools()` could not use the remote MCP server: it could not be reached or did not answer within `timeoutMs`, answered with an HTTP error (401 or 403: pass its credentials in `headers`) or a JSON-RPC error, did not answer as an MCP endpoint, does not list a tool named in `allow` for these credentials (the fix lists the tools it does list), or a tool was called after `close()`. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
+**MCP server failed** (status 502). `mcpTools()` could not use the remote MCP server: it could not be reached or did not answer within `timeoutMs`, answered with an HTTP error (401 or 403: pass its credentials in `headers`) or a JSON-RPC error, did not answer as an MCP endpoint, does not list a tool named in `allow` for these credentials (the fix lists the tools it does list), a tool or `ping()` was called after `close()`, or `ping()` got no answer. In the `mcp` check of `GET /ready` (with `createApp({ mcpClients })`) it has status 503 and names the servers that did not answer in the log. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ### IL5058
 **MCP tool call failed** (status 424). The remote MCP server ran the tool call and reported it as failed (`isError`). The call goes back to the model as a failed tool result with the server's message, so the model can correct its arguments or answer without it. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
@@ -562,6 +562,9 @@ Errors with status 500 or higher hide their message from API clients ("Internal 
 
 ### IL6071
 **Email could not be sent (502).** The SMTP server could not be reached, did not offer TLS (required except for servers on this machine), presented a certificate that could not be verified, refused the login, the sender or a recipient, or did not answer within `timeoutMs`. `details.stage` says where it stopped (`connect`, `greeting`, `ehlo`, `starttls`, `auth`, `sender`, `recipient`, `data`), `details.response` has the server's reply and `details.permanent` is true for 5xx replies. When a recipient is refused, the message is sent to nobody. Check the host and port (outgoing port 25 is blocked by most clouds; use 587 or 465), the credentials (many providers want an API key or app password), that `from` is a sender the account may use, and for a private CA pass `mail({ smtp: { ca } })`. Sent from a job, the attempt is retried. Also raised on runtimes without TCP sockets: use a `transport` there. See [Email](mail.md#smtp).
+
+### IL6073
+**Invalid `mcpClients` option.** `createApp({ mcpClients })` takes a list of MCP clients from `mcpTools()`: `const crm = await mcpTools({ url, allow })`, then `createApp({ mcpClients: [crm] })`. Connect before creating the app (`mcpTools()` is async); pass the result itself, not its url or its `tools`. See [Tools from an MCP server](ai.md#tools-from-an-mcp-server).
 
 ## Environment (7xxx)
 
